@@ -1,6 +1,6 @@
 // Chat state and commands, independent of the UI (the Ink app renders it; tests drive it directly).
 import { Panel, type PanelSpec } from "./panel.js";
-import { chatPanel, connectorPanel, connectorState, keysPanel, notifyPanel, pluginPanel, rootPanel, serverPanel, serversPanel, themePanel, type PanelHost } from "./panels.js";
+import { chatPanel, connectorPanel, connectorState, keysPanel, notifyPanel, pluginPanel, rootPanel, serverPanel, serversPanel, themePanel, type PanelHost, botsPanel, choosePanel, connectorChoices, pluginChoices, usersPanel, type Device } from "./panels.js";
 import { chainOf, leavesTooEarly, pressed } from "./keys.js";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
@@ -141,6 +141,8 @@ export interface ModelDeps {
   web?: boolean;
   /** The servers this device knows (not in the web app and SSH mode, which belong to one). */
   servers?: ServerBook;
+  /** Settings of this device, where it has any. */
+  device?: Device;
   /** Keeps the theme on this device. Without it, it's kept on the server. */
   setTheme?(name: string, colors: Theme): void;
   now?: () => number;
@@ -677,7 +679,10 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
 
   /** How replies work in the open channel, or the one this thread is in. Null: its connector can't have them direct, or there's none. */
   private get replies(): { command: string; direct: boolean } | null {
-    const home = (this.parent(this.conversation()) ?? this.conversation())?.connector;
+    return this.repliesIn(this.parent(this.conversation()) ?? this.conversation());
+  }
+  private repliesIn(conv: Conversation | null | undefined): { command: string; direct: boolean } | null {
+    const home = conv?.connector;
     const command = home?.plain?.command ?? home?.commands?.find((c) => c.plain)?.name;
     return command ? { command, direct: !!home!.plain } : null;
   }
@@ -815,7 +820,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     // A long example would push the hints out of their column.
     const rows = this.connectorRows(false).map(([c, hint]): [string, string] => [c.length > 17 ? c.split(" ")[0]! : c, hint]);
     const home = this.parent(this.conversation()) ?? this.conversation();
-    if (this.replies) rows.push([`/${home!.type}s set replies`, "direct, or with a command"]);
+    if (this.replies) rows.push([`/${home!.type}s configure`, "replies direct, or not"]);
     return rows.length ? ["FROM OUTSIDE, IN THIS CHANNEL", ...rows] : [];
   }
 
@@ -976,6 +981,13 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
       return this.say(`Deleted the connector ${name}.`);
     }
 
+    // No channel, and nothing here: choose one
+    if (action === "set" && args.length === 1 && !(this.parent(this.conversation()) ?? this.conversation())?.connector) {
+      const some = connectorChoices(this.panelHost, (await api.connectors()).connectors);
+      if (!some.length) return this.say("No channel has a connector with settings yet. Give one a channel: /connectors attach email #support", "error");
+      return still() ? this.openPanel(some.length === 1 ? some[0]!.spec() : choosePanel(this.panelHost, "Which connector?", some)) : undefined;
+    }
+
     // The rest is about a channel: the one that's named, or else the open one.
     const words = args.slice(action === "attach" ? 2 : 1);
     let at: { id: number; label: string };
@@ -994,7 +1006,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     const saved = (ch: ConnectorChannel, text: string) => {
       if (this.settingUp === at.id && this.watched) return this.showSetup(ch, at.label);
       const needs = this.needsOf(ch);
-      this.say([text, ...(ch.settings.length && (needs.length || ch.guide !== undefined) ? [`Step by step: /connectors setup ${name}`.trimEnd()] : []), ...(needs.length ? needs : [`It has all it needs, and tries it now. /connectors shows whether it works.`])].join("\n"));
+      this.say([text, ...(ch.settings.length && (needs.length || ch.guide !== undefined) ? [`Fill it in: /connectors configure ${name}`.trimEnd(), `Step by step: /connectors setup ${name}`.trimEnd()] : []), ...(needs.length ? needs : [`It has all it needs, and tries it now. /connectors shows whether it works.`])].join("\n"));
     };
     switch (action) {
       case "attach": {
@@ -1632,7 +1644,8 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
       const conv = m.conversation();
       return conv ? { conv, home: m.parent(conv) ?? conv } : null;
     },
-    replies: () => m.replies,
+    replies: (home) => m.repliesIn(home),
+    device: () => m.deps.device ?? null,
     send: (msg) => {
       if (!m.deps.send(msg)) throw new Error("Not connected. Nothing was saved.");
     },
@@ -2156,6 +2169,11 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
       case "set":
       case "unset": {
         const setting = args[2]?.toUpperCase();
+        if (!name) {
+          const some = pluginChoices(this.panelHost, (await api.adminPlugins(true)).plugins);
+          if (!some.length) return this.say("No plugins yet. See /plugins help", "error");
+          return still() ? this.openPanel(some.length === 1 ? some[0]!.spec() : choosePanel(this.panelHost, "Which plugin?", some)) : undefined;
+        }
         const p = (await api.adminPlugins(true)).plugins.find((x) => x.name === name);
         if (!p) return this.say(`No plugin named ${name}. See /plugins`, "error");
         if (action === "setup" || (action === "set" && !setting)) {
@@ -2728,6 +2746,29 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
           this.botsHere = null;
           this.clearing = { id: channel.id, name };
           return this.say(`Delete everything in #${name}, for everyone: ${amount(n)}?\nNothing stays in their place, and this can't be undone. The channel keeps its members, topic and settings.\nConfirm with: /channels yes`);
+        }
+        case "configure": {
+          const [what, ...words] = args;
+          const typed = words.join(" ");
+          if (what === "users" || what === "bots") {
+            if (!this.isAdmin) return this.say("Only admins can change that", "error");
+            const name = typed ? normalizeUsername(typed) : "";
+            if (what === "bots") {
+              if (name && !this.bots.has(name)) return this.say(`No bot named ${name}. See /bots`, "error");
+              const spec = botsPanel(this.panelHost, name || undefined);
+              return spec.rows.length ? this.openPanel(spec) : this.say(`${name || "No bot"} is in no channel or group of yours. Bring it into one with /invite @${name || "helper"}`, "error");
+            }
+            const { users } = await this.deps.api.adminUsers();
+            if (name && !users.some((u) => u.username === name)) return this.say(`No user named ${name}. See /users`, "error");
+            return still() ? this.openPanel(usersPanel(this.panelHost, users), name || undefined) : undefined;
+          }
+          // "/channels configure bots all" is as with "set"
+          if (/^(bots|replies)(\s|$)/i.test(typed)) return await this.command(`/${what}s set ${sure ? "-y " : ""}${typed}`);
+          const named = what === "channel" ? normalizeChannel(typed) : typed.toLowerCase();
+          const conv = typed ? this.convs.find((c) => c.type === what && !c.parentId && c.name?.toLowerCase() === named) : needConv();
+          if (!conv) return this.say(`You aren't in a ${what} ${what === "channel" ? "#" : ""}${named}${what === "channel" ? `. Join it first: /join #${named}` : ""}`, "error");
+          if (what === "thread" && !conv.parentId) return this.say("Open the thread first. /threads lists them", "error");
+          return this.openPanel(chatPanel(this.panelHost, { conv, home: this.parent(conv) ?? conv }));
         }
         case "set": {
           const pending = this.botsHere;

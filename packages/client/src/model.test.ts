@@ -324,6 +324,110 @@ test("panels: notifications of everything, a theme's colors, names of servers, w
   assert.deepEqual([field("access").value, field("address").value], ["admins, @mary", "http://dice:8080/"]);
 });
 
+test("/… configure: for everything that has settings, with or without a name", async () => {
+  const calls: unknown[] = [];
+  const log = (name: string, r: unknown = {}) => async (...a: unknown[]) => (calls.push([name, ...a]), r);
+  const at = (id: number, label: string) => ({ id, label, connector: "email", problem: null, settings: [{ name: "mark-read", about: "", set: true, value: "opened", choices: ["opened", "never"] }] });
+  const channels = [at(2, "#support"), at(3, "#sales")];
+  let plugins = [{ name: "dice", url: "http://dice:8080/", enabled: true, commands: ["dice"], conflicts: [] }];
+  const users = [{ username: "bryan", isAdmin: true }, { username: "mary", isAdmin: false }, { username: "tom", isAdmin: true }];
+  const api = {
+    history: async () => ({ messages: [], more: false }), commands: async () => ({ things: [] }), threads: async () => ({ threads: [] }), channels: async () => ({ channels: [] }), bots: async () => ({ bots: [] }), themes: async () => ({ themes: [] }), settings: async () => ({ settings: [] }),
+    connectors: async () => ({ connectors: [{ name: "email", about: "", channels }] }), connectorAt: async (id: number) => ({ channel: channels.find((c) => c.id === id) }), setConnector: log("connector", { channel: channels[0] }),
+    adminPlugins: async () => ({ plugins }), adminPlugin: log("plugin"), adminUsers: async () => ({ users }), adminUser: log("user"), setBotMode: log("bots"),
+    renamePlugin: async (a: string, b: string) => (calls.push(["rename", a, b]), (plugins = [{ ...plugins[0]!, name: b }]), { name: b }),
+  } as unknown as Api;
+  const kept: Record<string, string> = { notifications: "auto", images: "auto" };
+  const device = { get: (n: string) => kept[n]!, set: (n: string, v: string) => void (kept[n] = v), choices: { notifications: ["auto", "bell", "off"], images: ["auto", "off"] } };
+  const make = (isAdmin: boolean, over: object = { device }) => {
+    const m = new ChatModel({ api, send: (x: object) => (calls.push(x), true), notify: () => {}, localFiles: false, clipboard: false, ...over } as never);
+    m.handleServer({ ...helloAs(isAdmin), conversations: [conv(1, { name: "general", members: ["bryan", "helper"] }), conv(2, { name: "support", connector: { name: "email", commands: [] } as never }), conv(4, { type: "group", name: "Site" }), conv(5, { type: "group", name: "Fix it", parentId: 1 })], users: [{ username: "helper", presence: "online", bot: true }] });
+    return m;
+  };
+  const m = make(true);
+  await tick();
+  m.open(1);
+  const rows = () => m.panel!.spec.rows;
+  const field = (name: string) => rows().flatMap((r) => ("field" in r && r.field.name === name ? [r.field] : []))[0]!;
+  const links = () => rows().flatMap((r) => ("link" in r ? [r.link] : []));
+  const opened = async (line: string, id = 1) => {
+    if (m.panel) m.leavePanel();
+    m.open(id);
+    calls.length = 0;
+    await m.submit(line);
+    return m.panel?.spec.title;
+  };
+  const save = async (changes: Record<string, string>) => {
+    for (const [k, v] of Object.entries(changes)) m.panel!.set(field(k), v);
+    calls.length = 0;
+    await m.panel!.save();
+    return calls.splice(0);
+  };
+
+  // Channels: the open one, or another; its connector's settings are one step away
+  assert.equal(await opened("/channels configure"), "Settings of #general");
+  assert.match(field("name").locked!, /keeps its name/);
+  assert.deepEqual(links(), []);
+  assert.equal(await opened("/channels configure support"), "Settings of #support");
+  assert.deepEqual(await save({ name: "#Help" }), [{ type: "rename", conversationId: 2, name: "help" }]);
+  assert.deepEqual(await save({ name: "general" }), []);
+  assert.match(m.panel!.note!.text, /#general already exists/);
+  m.panel!.undo(field("name"));
+  await links()[0]!.open();
+  assert.deepEqual([m.panel!.spec.title, field("mark-read").value], ["email in #support", "opened"]);
+  m.leavePanel();
+  assert.equal(m.panel!.spec.title, "Settings of #support");
+  assert.equal(await opened("/groups configure site"), "Settings of ◆ Site".replace("◆ ", m.label(m.conversation(4)!).startsWith("◆") ? "◆ " : ""));
+  assert.equal(await opened("/threads configure", 5) !== undefined && field("name").value, "Fix it");
+  assert.equal(await opened("/channels configure nope"), undefined);
+  assert.match(allNotes(m), /You aren't in a channel #nope/);
+  await opened("/channels configure bots mentions");
+  assert.deepEqual(calls, [["bots", 1, "mentions"]]);
+
+  // Connectors and plugins: the one that's here, the only one, or a choice
+  assert.equal(await opened("/connectors configure", 2), "email in #support");
+  assert.equal(await opened("/connectors configure #support"), "email in #support");
+  assert.equal(await opened("/connectors configure"), "Which connector?");
+  assert.deepEqual(links().map((l) => l.name), ["email in #support", "email in #sales"]);
+  await links()[1]!.open();
+  assert.equal(m.panel!.spec.title, "email in #sales");
+  m.leavePanel();
+  assert.equal(m.panel!.spec.title, "Which connector?");
+  assert.equal(await opened("/plugins configure"), "Plugin dice");
+  assert.deepEqual(await save({ name: "games", on: "no" }), [["plugin", "dice", "off"], ["rename", "dice", "games"]]);
+  assert.equal(m.panel!.spec.title, "Plugin games");
+
+  // People and bots
+  assert.equal(await opened("/users configure mary"), "Who's an admin");
+  assert.ok(m.panel!.current!.kind === "field" && m.panel!.current!.field.name === "mary");
+  assert.deepEqual(await save({ bryan: "no", mary: "yes" }), []);
+  assert.match(m.panel!.note!.text, /Make mary an admin\?.*You're then not an admin anymore/);
+  await m.panel!.save();
+  assert.deepEqual(calls.splice(0), [["user", "mary", "promote"], ["user", "bryan", "demote"]]);
+  assert.equal(await opened("/bots configure helper"), "What helper can read");
+  assert.equal(rows().length, 1);
+  assert.deepEqual(await save({ 1: "all" }), []);
+  await m.panel!.save();
+  assert.deepEqual(calls.splice(0), [["bots", 1, "all"]]);
+
+  // This device
+  await opened("/settings");
+  assert.ok(["admins", "bots", "email in #sales", "plugin games"].every((n) => links().some((l) => l.name === n)));
+  await save({ "device notifications": "bell" });
+  assert.equal(kept.notifications, "bell");
+
+  // It's what is suggested, and "set" still works
+  const labels = (t: string) => m.suggest(t).items.map((i) => i.label);
+  for (const t of ["channels", "groups", "threads", "users", "bots", "plugins", "connectors", "themes"]) assert.ok(labels(`/${t} `).includes("configure") && !labels(`/${t} `).includes("set"), t);
+  assert.deepEqual(labels("/channels configure #s"), ["#support"]);
+  const p = make(false, {});
+  await tick();
+  for (const line of ["/users configure", "/bots configure", "/connectors configure", "/plugins configure"]) await p.submit(line);
+  assert.equal(p.panel, null);
+  await p.submit("/settings");
+  assert.ok(!p.panel!.spec.rows.some((r) => "heading" in r && r.heading === "This device"));
+});
+
 test("help: two columns, gaps between groups, and headings that aren't the color of commands", () => {
   const rows: [string, string][] = [["/who", "members"], ["/channels", "list them"], ["  create #name", "new public channel"], ["/mute", "mute, or unmute this conversation for as long as you like"]];
   const out = helpRows(["TALK", ...rows, "ADMIN", ["/a-very-long-command with much after it", "x"]], 76).map((r) => r.parts.map((p) => p.text).join(""));
@@ -1244,7 +1348,7 @@ test("/settings: lists, changes, asks before deleting files, and hides keys", as
   await model.submit("/settings");
   const panel = () => model.panel!;
   const field = (name: string) => panel().spec.rows.flatMap((r) => ("field" in r && r.field.name === name ? [r.field] : []))[0]!;
-  assert.deepEqual(panel().rows().map((r) => ("heading" in r ? `# ${r.heading}` : "field" in r ? r.field.name : `> ${r.link.name}`)), ["# You", "theme", "> notifications", "# #c1", "notifications", "topic", "bots", "# For everyone", "> server", "> plugin weather"]);
+  assert.deepEqual(panel().rows().map((r) => ("heading" in r ? `# ${r.heading}` : "field" in r ? r.field.name : `> ${r.link.name}`)), ["# You", "theme", "> notifications", "# #c1", "name", "notifications", "topic", "bots", "# For everyone", "> server", "> admins", "> bots", "> plugin weather"]);
   // Nothing is sent before it's saved, and leaving asks once
   panel().set(field("topic"), "all of it");
   panel().turn(field("notifications"));
@@ -1265,13 +1369,14 @@ test("/settings: lists, changes, asks before deleting files, and hides keys", as
   model.leavePanel();
   await tick();
   assert.equal(panel().spec.title, "Settings");
-  model.openLink(() => links()[2]!.open());
+  model.openLink(() => links().find((l) => l.name === "plugin weather")!.open());
   await tick();
   // A plugin's own: what doesn't say it isn't a secret is one
   assert.deepEqual([panel().spec.state, field("API_KEY").secret, field("CITY").secret, field("CITY").value], ["missing: API_KEY", true, undefined, "Oslo"]);
   panel().set(field("API_KEY"), "k1");
   panel().set(field("CITY"), "");
   assert.equal(shownValue(field("API_KEY"), "k1", true), "•••••• (new)");
+  assert.equal(shownValue(field("github-token"), "", false), "type one to change it"); // the server doesn't say whether there is one
   await panel().save();
   assert.deepEqual(calls.splice(0), ["weather API_KEY=k1", "weather CITY=null"]);
   panel().spec.guide!();
@@ -1813,7 +1918,7 @@ test("/channels set replies: in a channel, a group and a thread; who isn't an ad
   }
   assert.match(await at(2, "/channels set replies on"), /Usage: \/channels set replies direct, or command/);
   await at(2, "/help");
-  assert.match(pageText(m), /\/channels set replies/);
+  assert.match(pageText(m), /\/channels configure +replies direct, or not/);
   for (const l of pageText(m).split("\n")) assert.ok(displayWidth(l) <= 54, l);
   m.closePage();
 

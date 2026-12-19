@@ -2,6 +2,7 @@
 import { botModes, KEY_COMMAND, keyNames, notifyLevels, serverSettings, type BotMode, type ClientMessage, type ConnectorChannel, type Conversation, type KeyMap, type KeyName, type NotifyLevel, type PluginAccess, type PluginInfo, type SavedTheme, type ServerSetting, type Theme } from "@devx/protocol";
 import type { Api } from "./api.js";
 import { leavesTooEarly } from "./keys.js";
+import { CHANNEL_RE, MAX_GROUP_NAME, type AdminUser, type ConnectorInfo } from "@devx/protocol";
 import type { Field, PanelRow, PanelSpec } from "./panel.js";
 import { changeTheme, COLORS } from "./themes.js";
 
@@ -29,13 +30,23 @@ export interface PanelHost {
   label(c: Conversation): string;
   /** The open conversation, and the channel or group it's in or is. */
   here(): { conv: Conversation; home: Conversation } | null;
-  replies(): { command: string; direct: boolean } | null;
+  replies(home: Conversation): { command: string; direct: boolean } | null;
+  /** This device's own settings. Null: in the web app and over SSH. */
+  device(): Device | null;
   /** Throws if there's no connection. */
   send(msg: ClientMessage): void;
   open(spec: PanelSpec): void;
   guide(ch: ConnectorChannel, label: string): void;
   pluginGuide(p: PluginInfo): void;
 }
+
+/** What isn't about an account: kept in the client's config file. */
+export interface Device {
+  get(name: DeviceSetting): string;
+  set(name: DeviceSetting, value: string): void;
+  choices: Record<DeviceSetting, readonly string[]>;
+}
+export type DeviceSetting = "notifications" | "images";
 
 const only = "only admins can change this";
 const missing = (list: { name: string; required?: boolean; set: boolean; off?: boolean }[]) => list.filter((s) => s.required && !s.set && !s.off).map((s) => s.name);
@@ -56,8 +67,10 @@ const oneByOne = async (changes: Record<string, string | null>, done: (name: str
 function chatFields(h: PanelHost, at: NonNullable<ReturnType<PanelHost["here"]>>): Field[] {
   const { conv, home } = at;
   const locked = h.isAdmin ? {} : { locked: only };
-  const replies = h.replies();
+  const replies = h.replies(home);
+  const general = conv.type === "channel" && conv.name === "general";
   return [
+    ...(conv.type === "dm" ? [] : [{ name: "name", about: `what ${h.label(conv)} is called, for everyone`, value: conv.name ?? "", required: true, ...(general ? { locked: "#general keeps its name" } : {}) }]),
     { name: "notifications", about: `when ${h.label(conv)} notifies you: every message, only those that mention you, or none`, value: conv.notify, choices: notifyLevels },
     ...(home.type === "dm"
       ? []
@@ -73,15 +86,25 @@ const chatCheck = (h: PanelHost, home: Conversation) => (c: Record<string, strin
 
 const saveChat = (h: PanelHost, { conv, home }: NonNullable<ReturnType<PanelHost["here"]>>) => async (name: string, value: string | null) => {
   if (name === "notifications") h.send({ type: "notify", conversationId: conv.id, level: (value ?? "all") as NotifyLevel });
-  else if (name === "topic") h.send({ type: "topic", conversationId: home.id, topic: value ?? "" });
+  else if (name === "name") {
+    const to = conv.type === "channel" ? (value ?? "").trim().replace(/^#/, "").toLowerCase() : (value ?? "").trim();
+    if (conv.type === "channel" ? !CHANNEL_RE.test(to) : !to || to.length > MAX_GROUP_NAME) throw new Error(conv.type === "channel" ? "a channel's name is up to 32 of a-z, 0-9, _ and -" : `a name has 1 to ${MAX_GROUP_NAME} characters`);
+    if (conv.type === "channel" && h.conversations().some((c) => c.type === "channel" && c.name === to)) throw new Error(`#${to} already exists`);
+    h.send({ type: "rename", conversationId: conv.id, name: to });
+  } else if (name === "topic") h.send({ type: "topic", conversationId: home.id, topic: value ?? "" });
   else if (name === "bots") await h.api.setBotMode(home.id, (value ?? "auto") as BotMode);
   else if (name === "replies") await h.api.setPlain(home.id, value === "direct");
 };
 
 export function chatPanel(h: PanelHost, at: NonNullable<ReturnType<PanelHost["here"]>>): PanelSpec {
+  const { home } = at;
+  const more: PanelRow[] =
+    h.isAdmin && home.connector
+      ? [{ link: { name: home.connector.name, about: `its settings for ${h.label(home)}`, open: async () => h.open({ ...connectorPanel(h, (await h.api.connectorAt(home.id)).channel), back: () => h.open(chatPanel(h, at)) }) } }]
+      : [];
   return {
     title: `Settings of ${h.label(at.home)}`,
-    rows: chatFields(h, at).map((field) => ({ field })),
+    rows: [...chatFields(h, at).map((field) => ({ field })), ...more],
     check: chatCheck(h, at.home),
     save: (changes, done) => oneByOne(changes, done, saveChat(h, at)),
   };
@@ -201,6 +224,52 @@ export function serversPanel(h: PanelHost): PanelSpec {
   };
 }
 
+// ------------------------------------------------------------- users, bots
+
+/** /users configure */
+export function usersPanel(h: PanelHost, users: AdminUser[]): PanelSpec {
+  return {
+    title: "Who's an admin",
+    rows: users.map((u) => ({ field: { name: u.username, about: `whether ${u.username} is an admin, who manages accounts and settings, and deletes messages`, value: u.isAdmin ? "yes" : "no", choices: ["yes", "no"] } })),
+    check: (c) => {
+      const named = (v: string) => Object.keys(c).filter((u) => c[u] === v);
+      const [more, fewer] = [named("yes"), named("no")];
+      return [...(more.length ? [`Make ${more.join(" and ")} an admin? They can then delete messages and manage accounts, yours included.`] : []), ...(fewer.includes(h.me) ? ["You're then not an admin anymore, and can't undo it yourself."] : [])].join(" ") || null;
+    },
+    // Myself last: after that I can't change the others
+    save: (changes, done) => oneByOne(changes, done, (name, v) => h.api.adminUser(name, v === "yes" ? "promote" : "demote").then(() => {}), Object.keys(changes).sort((a, b) => Number(a === h.me) - Number(b === h.me))),
+    refresh: async () => (h.isAdmin ? usersPanel(h, (await h.api.adminUsers()).users) : null),
+  };
+}
+
+/** /bots configure, or only where `bot` is. */
+export function botsPanel(h: PanelHost, bot?: string): PanelSpec {
+  return {
+    title: `What ${bot ?? "bots"} can read`,
+    rows: h
+      .conversations()
+      .filter((c) => c.type !== "dm" && !c.parentId && (!bot || c.members.includes(bot)))
+      .map((c) => ({ field: { name: String(c.id), label: h.label(c), about: `what every bot in ${h.label(c)} reads. all: every message. mentions: only those with their @name. auto: every message while only one person is there`, value: (botModes as readonly string[]).includes(c.bots ?? "") ? c.bots! : "auto", choices: botModes } })),
+    check: (c) => (Object.values(c).includes("all") ? "Bots there then get every new message, also in the threads, and also bots invited later. If one uses a cloud AI, they are all sent there. Everyone there is told." : null),
+    save: (changes, done) => oneByOne(changes, done, (id, mode) => h.api.setBotMode(Number(id), (mode ?? "auto") as BotMode)),
+  };
+}
+
+/** Which one? */
+export function choosePanel(h: PanelHost, title: string, list: { name: string; about: string; spec: () => PanelSpec }[]): PanelSpec {
+  const me = (): PanelSpec => ({ title, rows: list.map(({ name, about, spec }) => ({ link: { name, about, open: () => h.open({ ...spec(), back: () => h.open(me()) }) } })) });
+  return me();
+}
+/** A connector's channels that have something to set. */
+export const connectorChoices = (h: PanelHost, connectors: ConnectorInfo[]) =>
+  connectors.flatMap((c) => c.channels).filter((ch) => ch.label !== null && ch.settings.length).map((ch) => ({ name: `${ch.connector} in ${ch.label}`, about: connectorState(ch), spec: () => connectorPanel(h, ch) }));
+export const pluginChoices = (h: PanelHost, plugins: PluginInfo[]) => plugins.map((p) => ({ name: `plugin ${p.name}`, about: pluginState(p), spec: () => pluginPanel(h, p) }));
+
+const DEVICE: Record<DeviceSetting, { label: string; about: string }> = {
+  notifications: { label: "alerts", about: "how this device tells you about a message. auto: a desktop notification, or a beep over SSH. bell: always a beep" },
+  images: { label: "image previews", about: "how this terminal shows pictures in /view. Change it if auto looks wrong" },
+};
+
 // --------------------------------------------------------------------- all
 
 /** /settings */
@@ -213,18 +282,21 @@ export async function rootPanel(h: PanelHost): Promise<PanelSpec> {
   link("notifications", "of every conversation", () => notifyPanel(h));
   if (h.madeThemes().some((t) => t.name === h.theme)) link("colors", `of the theme ${h.theme}`, () => themePanel(h, h.theme)!);
   if (h.servers()) link("servers", "what you call them", () => serversPanel(h));
+  const device = h.device();
+  if (device) rows.push({ heading: "This device" }, ...(Object.keys(DEVICE) as DeviceSetting[]).map((name) => ({ field: { name: `device ${name}`, ...DEVICE[name], value: device.get(name), choices: device.choices[name] } })));
   if (at) rows.push({ heading: h.label(at.conv) }, ...chatFields(h, at).map((field) => ({ field })));
   if (h.isAdmin) {
     const [{ plugins }, { connectors }] = await Promise.all([h.api.adminPlugins(true).catch(() => ({ plugins: [] })), h.api.connectors().catch(() => ({ connectors: [] }))]);
     rows.push({ heading: "For everyone" }, { link: { name: "server", about: "address, uploads, GIFs, SSO", open: async () => h.open({ ...(await serverPanel(h)), back }) } });
-    for (const ch of connectors.flatMap((c) => c.channels)) if (ch.label !== null && ch.settings.length) rows.push({ link: { name: `${ch.connector} in ${ch.label}`, about: connectorState(ch), open: () => h.open({ ...connectorPanel(h, ch), back }) } });
-    for (const p of plugins) rows.push({ link: { name: `plugin ${p.name}`, about: pluginState(p), open: () => h.open({ ...pluginPanel(h, p), back }) } });
+    rows.push({ link: { name: "admins", about: "who manages this server", open: async () => h.open({ ...usersPanel(h, (await h.api.adminUsers()).users), back }) } });
+    link("bots", "what they read, and where", () => botsPanel(h));
+    for (const { name, about, spec } of [...connectorChoices(h, connectors), ...pluginChoices(h, plugins)]) link(name, about, spec);
   }
   return {
     title: "Settings",
     rows,
     ...(at ? { check: chatCheck(h, at.home) } : {}),
-    save: (changes, done) => oneByOne(changes, done, (name, value) => (name === "theme" ? value && h.useTheme(value) : saveChat(h, at!)(name, value))),
+    save: (changes, done) => oneByOne(changes, done, (name, value) => (name === "theme" ? value && h.useTheme(value) : name.startsWith("device ") ? device!.set(name.slice(7) as DeviceSetting, value ?? "auto") : saveChat(h, at!)(name, value))),
   };
 }
 
@@ -283,9 +355,11 @@ function pluginRows(p: PluginInfo): PanelRow[] {
   const who = "who can use";
   return [
     { heading: "Plugin" },
+    { field: { name: "name", about: "what you call it. Its commands stay the same", value: p.name, required: true } },
     { field: { name: "on", about: "off: its commands stop, and it keeps their names", value: p.enabled ? "yes" : "no", choices: ["yes", "no"] } },
     ...(p.source ? [] : [{ field: { name: "address", about: "where it runs", value: p.url, required: true, example: "http://dice:8080" } }]),
     { field: { name: "links", about: "other links it may send than http and https. They open a program on people's devices, so only what you know", value: (p.links ?? []).join(", "), fallback: "none", example: "rustdesk, vnc" } },
+    ...(p.source ? [{ field: { name: "github-token", about: "only for a private repository, with Contents: read-only. Whether there is one isn't shown", value: "", secret: true } }] : []),
     { heading: "Who can use it" },
     { field: { name: "access", label: "all of it", about: `${who} the commands without a rule of their own: everyone, or admins and @names`, value: all === "everyone" ? "" : all, fallback: "everyone", example: "admins, @mary" } },
     ...p.commands.map((c) => {
@@ -302,6 +376,7 @@ async function savePlugin(h: PanelHost, p: PluginInfo, name: string, value: stri
     if (!value) throw new Error("It needs an address, like http://dice:8080");
     return h.api.adminPlugin(p.name, "address", value);
   }
+  if (name === "github-token") return value ? h.api.pluginToken(p.name, value) : undefined;
   if (name === "links") return h.api.pluginLinks(p.name, words[0]?.toLowerCase() === "none" ? [] : words);
   if (name === "access") return h.api.pluginAccess(p.name, words.length ? words : ["everyone"]);
   // Without a rule of its own, it's as for the whole plugin
@@ -310,15 +385,25 @@ async function savePlugin(h: PanelHost, p: PluginInfo, name: string, value: stri
 }
 
 export function pluginPanel(h: PanelHost, p: PluginInfo): PanelSpec {
+  let called = p.name;
   return {
     title: `Plugin ${p.name}`,
     state: pluginState(p),
     // What doesn't say that it isn't a secret is one
     rows: (p.source?.settings ?? []).map(({ set, value, secret, ...s }) => ({ field: { ...s, ...(secret === false ? { value: value ?? "" } : { value: "", secret: true, set }) } } as PanelRow)).concat(pluginRows(p)),
     ...(p.guide ? { guide: () => h.pluginGuide(p) } : {}),
-    save: (changes, done) => oneByOne(changes, done, (name, value) => savePlugin(h, p, name, value).then(() => {})),
+    save: (changes, done) => oneByOne(
+        changes,
+        done,
+        async (name, value) => {
+          if (name !== "name") return void (await savePlugin(h, p, name, value));
+          if (!value) throw new Error("It needs a name");
+          called = (await h.api.renamePlugin(p.name, value.toLowerCase())).name;
+        },
+        Object.keys(changes).sort((a, b) => Number(a === "name") - Number(b === "name")), // the others still go by the old one
+      ),
     refresh: async () => {
-      const now = (await h.api.adminPlugins(true)).plugins.find((x) => x.name === p.name);
+      const now = (await h.api.adminPlugins(true)).plugins.find((x) => x.name === called);
       return now ? pluginPanel(h, now) : null;
     },
   };

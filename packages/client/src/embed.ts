@@ -4,7 +4,9 @@ import { render } from "ink";
 import { readClipboardImage } from "./clipboard.js";
 import { downloadGiphy } from "./gif.js";
 import { Hub, type HubOptions } from "./hub.js";
-import { detectImageMode, type ImageMode, type ResolvedImageMode } from "./images.js";
+import { detectImageMode, type ImageMode, type ResolvedImageMode, imageModes } from "./images.js";
+import { loadConfig, saveConfig } from "./config.js";
+import type { Device } from "./panels.js";
 import { createNotifier, type NotifyMode } from "./notify.js";
 import { App } from "./tui/App.js";
 
@@ -44,18 +46,34 @@ export interface RunChatOptions {
 export async function runChat(o: RunChatOptions): Promise<{ update: ReturnType<Hub["update"]> }> {
   const stdout = o.stdout ?? process.stdout;
   const stdin = o.stdin ?? process.stdin;
+  let alerts: NotifyMode = o.notifications ?? "auto";
+  let images: ImageMode = o.images ?? "auto";
+  let notify = createNotifier(alerts, stdout, o.remote);
+  const resolved = (): ResolvedImageMode => (images === "auto" ? detectImageMode(o.remote ? {} : process.env, o.term ?? process.env.TERM) : images);
+  let imageMode = resolved();
+  // In /settings. Not where this runs on the server, for someone else's terminal.
+  const device: Device = {
+    choices: { notifications: ["auto", "bell", "off"], images: imageModes },
+    get: (name) => (name === "images" ? images : alerts),
+    set: (name, value) => {
+      if (name === "images") {
+        images = value as ImageMode;
+        imageMode = resolved();
+      } else notify = createNotifier((alerts = value as NotifyMode), stdout, o.remote);
+      saveConfig({ ...loadConfig(), [name]: value });
+    },
+  };
   const options: HubOptions = {
     only: o.serverUrl ? { serverUrl: o.serverUrl, token: o.token ?? "", linkBase: o.linkBase } : undefined,
-    notify: createNotifier(o.notifications ?? "auto", stdout, o.remote),
-    model: { localFiles: o.localFiles ?? true, clipboard: o.clipboard ?? true, readClipboardImage, downloadGiphy: (id) => downloadGiphy(id), version: o.version, downloadedFrom: o.downloadedFrom },
+    notify: (title, body) => notify(title, body),
+    model: { localFiles: o.localFiles ?? true, clipboard: o.clipboard ?? true, readClipboardImage, downloadGiphy: (id) => downloadGiphy(id), version: o.version, downloadedFrom: o.downloadedFrom, ...(o.serverUrl ? {} : { device }) },
     deviceName: o.deviceName,
     suggested: o.suggested,
   };
   const hub = new Hub(options);
-  const imageMode: ResolvedImageMode = !o.images || o.images === "auto" ? detectImageMode(o.remote ? {} : process.env, o.term ?? process.env.TERM) : o.images;
 
   hub.start(o.signIn);
-  const app = render(React.createElement(App, { hub, imageMode }), {
+  const app = render(React.createElement(App, { hub, imageMode: () => imageMode }), {
     stdin,
     stdout,
     alternateScreen: true,

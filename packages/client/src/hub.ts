@@ -28,7 +28,7 @@ export interface HubOptions {
   /** SSH mode: this server and no other. Nothing is read from or written to the config file. */
   only?: { serverUrl: string; token: string; linkBase?: string };
   notify: ModelDeps["notify"];
-  model: Pick<ModelDeps, "localFiles" | "clipboard" | "readClipboardImage" | "downloadGiphy" | "version" | "downloadedFrom">;
+  model: Pick<ModelDeps, "localFiles" | "clipboard" | "readClipboardImage" | "downloadGiphy" | "version" | "downloadedFrom" | "device">;
   deviceName?: string;
   /** Offered as the first server's address. */
   suggested?: string;

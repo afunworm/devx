@@ -347,7 +347,7 @@ An admin installs it with `/plugins install https://github.com/someone/weather` 
 It stays at the exact commit that was approved. `/plugins update weather` gets the newest commit of the branch, shows what changed, and warns if it asks for more than before. Nothing changes until an admin confirms.
 
 - `/plugins rollback weather`: back to the version before, also when GitHub is down
-- `/plugins set weather`: all its settings in a panel. `/plugins set weather API_KEY` asks for one, hidden. `/plugins unset weather API_KEY` forgets it. Nobody can read a secret back in the chat
+- `/plugins configure weather`: all its settings in a panel. `/plugins set weather API_KEY` asks for one, hidden. `/plugins unset weather API_KEY` forgets it. Nobody can read a secret back in the chat
 - `/plugins setup weather`: your guide, if there is one
 - `/plugins github-token weather`: a new token for a private repository
 

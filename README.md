@@ -234,7 +234,8 @@ Lists and help open on their own screen. You can type below it, and it stays unt
 | `/settings` | a panel with everything you can change: theme, notifications, this channel; for admins also the server, connectors and plugins. ↑↓ move, Space or ←→ choose, Enter types, Ctrl+S saves all of it, Tab shows how to set it up, Esc goes back |
 | `/channels info [#name]`, `/groups`, `/threads`, `/users`, `/bots`, `/servers info [name]` | all there is to know about one: people, messages, files, bots, dates, for servers also version, SSH fingerprint and uploads. Without a name: the open one. Admins also: `/plugins info name`, `/connectors info [name]`, and more about people and servers |
 | `/keys configure`, `/keys` | what F1 to F12 do (not F11, which terminals take themselves): any command, everywhere or only in one channel. Kept on the server with your account. F1 is help; in channels with a connector F4 is `/next` and F8 `/archive next`, and with email F6 `/markread`. With several servers F10 is `/servers next` and F12 `/servers all`. `off` turns one off. Several on one key: `/markread && /archive next` does one after the other, and stops if one doesn't work. In the web app they're also buttons |
-| `/channels set`, `/groups set` | the same for the open one only: notifications, topic, what bots read, how replies to people outside work. Admins, directly: `/channels set bots all\|mentions\|auto`, `/channels set replies direct\|command` |
+| `/channels configure [#name]`, `/groups`, `/threads` | the same for that one, or the open one: name, notifications, topic, what bots read, how replies to people outside work, its connector. Admins, in one line: `/channels set bots all\|mentions\|auto`, `/channels set replies direct\|command` |
+| `/users\|bots\|connectors\|plugins configure [name]` | admins: who's an admin, what bots read, and the settings of a connector or plugin. Without a name it asks which |
 | `/post` | share the last plugin answer you got here with everyone in the conversation |
 | `/open`, `/open 3`, `/open name` | open a conversation that came in from outside (see [Connectors](#connectors)), or a thread by name. The numbers show while you type it: next to the messages, or as a list if you're in a thread |
 | `/team text` | in a conversation with someone outside: only for the people here |
@@ -329,7 +330,7 @@ a chat admin, in a channel or private group that's for this mailbox (everyone wh
 /connectors
 ```
 
-**`/connectors set #support` opens a panel with all its settings**, and Tab there shows the steps. **`/connectors setup #support` shows all the steps in the chat**, for your provider and with your values filled in: what to click, what to
+**`/connectors configure #support` opens a panel with all its settings**, and Tab there shows the steps. **`/connectors setup #support` shows all the steps in the chat**, for your provider and with your values filled in: what to click, what to
 copy, and what to do when something doesn't work. The page takes the place of the conversation, comes back after each command, and says at the top whether it
 works. In the web app every command has a copy button.
 
@@ -440,7 +441,7 @@ To turn it off, take that line out and run
 
 - **You approve first.** The chat shows the repository, the exact commit, its web addresses, its settings, and whether it wants to know people's SSO identity. Then `/plugins yes`.
 - **Nothing updates by itself.** `/plugins update weather` shows what changed and warns when it asks for more. `/plugins rollback weather` goes back.
-- **Settings** like API keys: `/plugins set weather` opens a panel with them, `/plugins set weather API_KEY` asks for one with a hidden input. They're stored encrypted with `ENCRYPTION_KEY` and given to that plugin only. Secrets are never shown again.
+- **Settings** like API keys: `/plugins configure weather` opens a panel with them, `/plugins set weather API_KEY` asks for one with a hidden input. They're stored encrypted with `ENCRYPTION_KEY` and given to that plugin only. Secrets are never shown again.
 - **Private repositories:** add `private` after the address; it asks for a token that can read it.
 - **Each plugin** is a process of its own, without files, with a memory limit. Still, only install code you trust: it can send what people type in its commands, and its settings, to the hosts you approved.
 

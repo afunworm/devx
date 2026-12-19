@@ -1,6 +1,6 @@
 // What to suggest above the input: commands, then their @users, #channels and options; @mentions in messages.
 import { serverSettings, type ConnectorInfo } from "@devx/protocol";
-import { actionsOf, isThing, pluginName } from "./commands.js";
+import { actionsOf, everyActionOf, isThing, pluginName } from "./commands.js";
 import type { PluginCommand } from "./commands.js";
 import { COLORS, THEMES } from "./themes.js";
 
@@ -124,7 +124,7 @@ export function complete(text: string, ctx: CompletionContext): { word: string; 
   if (thing) {
     const actions = actionsOf(thing, ctx.isAdmin ?? false);
     if (args.length === 2) return found(actions.filter((a) => a.name.startsWith(word.toLowerCase())).map((a) => ({ insert: a.example ? `${a.name} ` : a.name, label: a.name, hint: a.hint })));
-    const from = actions.find((a) => a.name === args[1]!.toLowerCase())?.from;
+    const from = everyActionOf(thing, ctx.isAdmin ?? false).find((a) => a.name === args[1]!.toLowerCase())?.from;
     // A new group's name comes first, so people only come up after an @.
     if (from === "people") return word.startsWith("@") ? complete(`/new ${args.slice(2).join(" ")}`, ctx) : none;
     if (from === "settings") {
@@ -166,11 +166,12 @@ export function complete(text: string, ctx: CompletionContext): { word: string; 
       }
       if (from === "connectors") return none;
       const channels = all.flatMap((c) => c.channels.map((x) => ({ ...x, about: c.name }))).filter((x) => x.label?.startsWith("#"));
-      if (args.length === 3) return found(channels.filter((x) => x.label!.startsWith(`#${low.replace(/^#/, "")}`)).map((x) => ({ insert: what === "detach" || what === "setup" ? x.label! : `${x.label} `, label: x.label!, hint: x.about })));
+      const only = ["detach", "setup", "configure"].includes(what); // nothing comes after the channel
+      if (args.length === 3) return found(channels.filter((x) => x.label!.startsWith(`#${low.replace(/^#/, "")}`)).map((x) => ({ insert: only ? x.label! : `${x.label} `, label: x.label!, hint: x.about })));
       const picked = channels.find((x) => x.label === args[2]!.toLowerCase());
       const valued = what === "set" && args.length === 5 ? picked?.settings.find((s) => s.name === args[3]!.toLowerCase()) : undefined;
       if (valued?.choices) return options(valued.choices.map((c) => [c, ""]));
-      if (args.length > 4 || what === "detach" || what === "setup" || !picked) return none;
+      if (args.length > 4 || only || !picked) return none;
       return found(
         picked.settings
           .filter((s) => s.name.startsWith(low) && (what === "set" ? !s.off : s.set))
@@ -183,6 +184,7 @@ export function complete(text: string, ctx: CompletionContext): { word: string; 
     if (from === "servers") return found((ctx.servers ?? []).filter((s) => s.name.startsWith(word.toLowerCase())).map((s) => ({ insert: args[1]!.toLowerCase() === "rename" ? `${s.name} ` : s.name, label: s.name, hint: s.hint })));
     if (from === "channels") return complete(`/join ${word}`, ctx);
     if (from === "groups") return found((ctx.groups ?? []).filter((g) => g.toLowerCase().startsWith(word.toLowerCase())).map((g) => ({ insert: g, label: g, hint: "" })));
+    if (from === "joined") return complete(`/join ${word}`, { ...ctx, channels: ctx.joined ?? [] });
     if (from === "allchannels") return complete(`/join ${word}`, { ...ctx, channels: [...(ctx.joined ?? []), ...ctx.channels] });
     if (from === "threads") return complete(`/thread ${word}`, ctx);
     return found(people(ctx.users.filter((u) => !!u.bot === (from === "bots")).map((u) => u.username), word.replace(/^@/, "")));

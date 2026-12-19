@@ -734,7 +734,7 @@ function chat() {
       const value = model.panel!.valueOf(now);
       if (document.activeElement !== text || (now.secret && !value)) text.value = value;
       const gone = now.secret && model.panel!.isChanged(now) && !value;
-      text.placeholder = gone ? "will be forgotten" : now.secret && now.set ? "set (hidden). Type to replace it" : now.fallback ? `${now.fallback}${now.locked ? "" : " (default)"}` : now.required ? "missing" : now.example ? `like ${now.example}` : "not set";
+      text.placeholder = gone ? "will be forgotten" : now.secret && now.set ? "set (hidden). Type to replace it" : now.fallback ? `${now.fallback}${now.locked ? "" : " (default)"}` : now.required ? "missing" : now.example ? `like ${now.example}` : now.secret && now.set === undefined ? "type one to change it" : "not set";
       if (forget) forget.hidden = !now.set || gone || false;
     };
     // Emptied again: that's not a wish to forget the one there is

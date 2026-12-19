@@ -39,7 +39,7 @@ const KEYS = new Map(
   ([["F1", "OP", "[11~", "[[A", "[P"], ["F2", "OQ", "[12~", "[[B", "[Q"], ["F3", "OR", "[13~", "[[C", "[R"],["F4", "OS", "[14~", "[[D", "[S"], ["F5", "[15~", "[[E"], ["F6", "[17~"], ["F7", "[18~"], ["F8", "[19~"], ["F9", "[20~"], ["F10", "[21~"], ["F12", "[24~"]] as [KeyName, ...string[]][]).flatMap(([key, ...all]) => all.map((x): [string, KeyName] => [`\x1b${x}`, key])),
 );
 
-export function App({ hub, imageMode }: { hub: Hub; imageMode: ResolvedImageMode }) {
+export function App({ hub, imageMode }: { hub: Hub; imageMode: () => ResolvedImageMode }) {
   const { exit } = useApp();
   const { internal_eventEmitter: keys } = useStdin() as unknown as { internal_eventEmitter: NodeJS.EventEmitter };
   const [, rerender] = useReducer((n: number) => n + 1, 0);
@@ -95,7 +95,7 @@ export function App({ hub, imageMode }: { hub: Hub; imageMode: ResolvedImageMode
   const { active } = hub;
   return (
     <ThemeContext.Provider value={theme}>
-      {hub.signIn || !active?.chat ? <SigningIn hub={hub} /> : <Chat key={active.serverUrl} hub={hub} session={active} chat={active.chat} imageMode={imageMode} />}
+      {hub.signIn || !active?.chat ? <SigningIn hub={hub} /> : <Chat key={active.serverUrl} hub={hub} session={active} chat={active.chat} imageMode={imageMode()} />}
     </ThemeContext.Provider>
   );
 }

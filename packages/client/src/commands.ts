@@ -14,7 +14,7 @@ export interface Action {
   /** Works, but isn't shown: there's a better way now. */
   hidden?: boolean;
   /** What to suggest after it. */
-  from?: "channels" | "allchannels" | "groups" | "threads" | "users" | "bots" | "people" | "servers" | "settings" | "plugins" | "serversettings" | "connectors" | "connectorchannels" | "themes";
+  from?: "channels" | "allchannels" | "joined" | "groups" | "threads" | "users" | "bots" | "people" | "servers" | "settings" | "plugins" | "serversettings" | "connectors" | "connectorchannels" | "themes";
   /** The command (and its first word) that carries it out in ChatModel. */
   runs: [string, string?];
 }
@@ -36,7 +36,8 @@ export const THINGS: Record<string, Thing> = {
       { name: "create", example: "#name", hint: "new public channel", runs: ["join"] },
       { name: "join", example: "#name", hint: "join it", from: "channels", runs: ["join"] },
       { name: "clear", example: "#name", hint: "delete everything in it; asks first", admin: true, from: "allchannels", runs: ["clearchannel"] },
-      { name: "set", example: "bots all", optional: true, hint: "what bots read, how replies work", from: "settings", runs: ["set"] },
+      { name: "configure", example: "#name", optional: true, hint: "its settings, on a page", from: "joined", runs: ["configure", "channel"] },
+      { name: "set", example: "bots all", optional: true, hint: "", hidden: true, from: "settings", runs: ["set"] },
     ],
   },
   groups: {
@@ -45,7 +46,8 @@ export const THINGS: Record<string, Thing> = {
     actions: [
       { name: "info", example: "name", optional: true, hint: "all about it, or the open one", from: "groups", runs: ["thinginfo", "group"] },
       { name: "create", example: "name @user", hint: "new private group", from: "people", runs: ["new"] },
-      { name: "set", example: "bots all", optional: true, hint: "what bots read, how replies work", from: "settings", runs: ["set"] },
+      { name: "configure", example: "name", optional: true, hint: "its settings, on a page", from: "groups", runs: ["configure", "group"] },
+      { name: "set", example: "bots all", optional: true, hint: "", hidden: true, from: "settings", runs: ["set"] },
     ],
   },
   threads: {
@@ -56,6 +58,7 @@ export const THINGS: Record<string, Thing> = {
       { name: "create", example: "name", hint: "start one here", runs: ["thread"] },
       { name: "open", example: "name", hint: "also an archived one", from: "threads", runs: ["openthread"] },
       { name: "archive", hint: "done with the open one", runs: ["archive"] },
+      { name: "configure", hint: "the open one's name and more", runs: ["configure", "thread"] },
     ],
   },
   users: {
@@ -64,6 +67,7 @@ export const THINGS: Record<string, Thing> = {
     actions: [
       { name: "info", example: "mary", optional: true, hint: "all about them, or you", from: "users", runs: ["thinginfo", "user"] },
       { name: "create", example: "mary", hint: "new account and invite code", admin: true, runs: ["user", "add"] },
+      { name: "configure", example: "mary", optional: true, hint: "who's an admin", admin: true, from: "users", runs: ["configure", "users"] },
       { name: "reset", example: "mary", hint: "lost laptop: cut off all access", admin: true, from: "users", runs: ["user", "reset"] },
       { name: "signout", example: "mary", hint: "sign out their devices", admin: true, from: "users", runs: ["user", "signout"] },
       { name: "promote", example: "mary", hint: "make them an admin", admin: true, from: "users", runs: ["user", "promote"] },
@@ -78,6 +82,7 @@ export const THINGS: Record<string, Thing> = {
       { name: "info", example: "helper", optional: true, hint: "what it reads, and more", from: "bots", runs: ["thinginfo", "bot"] },
       { name: "remove", example: "helper", hint: "take it out of here", from: "bots", runs: ["bot", "remove"] },
       { name: "create", example: "helper", hint: "new bot; shows its token", admin: true, runs: ["bot", "add"] },
+      { name: "configure", example: "helper", optional: true, hint: "what they read, and where", admin: true, from: "bots", runs: ["configure", "bots"] },
       { name: "all", example: "helper", hint: "reads everything, no @ needed", admin: true, hidden: true, from: "bots", runs: ["bot", "all"] },
       { name: "mentions", example: "helper", hint: "only messages with @helper", admin: true, hidden: true, from: "bots", runs: ["bot", "mentions"] },
       { name: "renew-token", example: "helper", hint: "new token; old one stops", admin: true, from: "bots", runs: ["bot", "token"] },
@@ -98,8 +103,9 @@ export const THINGS: Record<string, Thing> = {
       { name: "access", example: "/dice @mary", optional: true, hint: "who can use what: @names, admins, everyone", admin: true, from: "plugins", runs: ["plugin", "access"] },
       { name: "allow-links", example: "portal rustdesk", hint: "other links it may send than http(s); or: none", admin: true, from: "plugins", runs: ["plugin", "links"] },
       { name: "setup", example: "weather", hint: "how to, and its settings", admin: true, from: "plugins", runs: ["plugin", "setup"] },
-      { name: "set", example: "weather API_KEY", hint: "its settings, or only that one", admin: true, from: "plugins", runs: ["plugin", "set"] },
-      { name: "unset", example: "weather API_KEY", hint: "forget that setting", admin: true, from: "plugins", runs: ["plugin", "unset"] },
+      { name: "configure", example: "weather", optional: true, hint: "settings, access, address, links", admin: true, from: "plugins", runs: ["plugin", "set"] },
+      { name: "set", example: "weather API_KEY", optional: true, hint: "", admin: true, hidden: true, from: "plugins", runs: ["plugin", "set"] },
+      { name: "unset", example: "weather API_KEY", hint: "", admin: true, hidden: true, from: "plugins", runs: ["plugin", "unset"] },
       { name: "update", example: "weather", hint: "from GitHub; shows changes, asks first", admin: true, from: "plugins", runs: ["plugin", "update"] },
       { name: "rollback", example: "weather", hint: "back to the version before", admin: true, from: "plugins", runs: ["plugin", "rollback"] },
       { name: "github-token", example: "weather", hint: "for a private repository; hidden input", admin: true, from: "plugins", runs: ["plugin", "token"] },
@@ -124,8 +130,9 @@ export const THINGS: Record<string, Thing> = {
       { name: "create", example: "helpdesk", hint: "for your own program; shows its token", admin: true, runs: ["connector", "create"] },
       { name: "attach", example: "email #support", hint: "give it a channel", admin: true, from: "connectors", runs: ["connector", "attach"] },
       { name: "setup", example: "#support", optional: true, hint: "how to, step by step", admin: true, from: "connectorchannels", runs: ["connector", "setup"] },
-      { name: "set", example: "#support provider gmail", optional: true, hint: "its settings for that channel", admin: true, from: "connectorchannels", runs: ["connector", "set"] },
-      { name: "unset", example: "#support signature", hint: "forget that setting", admin: true, from: "connectorchannels", runs: ["connector", "unset"] },
+      { name: "configure", example: "#support", optional: true, hint: "its settings for that channel", admin: true, from: "connectorchannels", runs: ["connector", "set"] },
+      { name: "set", example: "#support provider gmail", optional: true, hint: "", admin: true, hidden: true, from: "connectorchannels", runs: ["connector", "set"] },
+      { name: "unset", example: "#support signature", hint: "", admin: true, hidden: true, from: "connectorchannels", runs: ["connector", "unset"] },
       { name: "plain", example: "#support on", optional: true, hint: "", admin: true, hidden: true, from: "connectorchannels", runs: ["connector", "plain"] }, // in 2.14: /channels set replies
       { name: "detach", example: "#support", optional: true, hint: "take it out; threads stay", admin: true, from: "connectorchannels", runs: ["connector", "detach"] },
       { name: "renew-token", example: "helpdesk", hint: "new token; old one stops", admin: true, from: "connectors", runs: ["connector", "renew-token"] },
@@ -137,7 +144,8 @@ export const THINGS: Record<string, Thing> = {
     runs: ["theme"],
     actions: [
       { name: "create", example: "sunset amber", hint: "your own, from that one", runs: ["themes", "create"] },
-      { name: "set", example: "sunset title=#ff8800", optional: true, hint: "change its colors", from: "themes", runs: ["themes", "set"] },
+      { name: "configure", example: "sunset", optional: true, hint: "change its colors", from: "themes", runs: ["themes", "set"] },
+      { name: "set", example: "sunset title=#ff8800", optional: true, hint: "", hidden: true, from: "themes", runs: ["themes", "set"] },
       { name: "colors", example: "sunset", optional: true, hint: "show its colors", from: "themes", runs: ["themes", "colors"] },
       { name: "delete", example: "sunset", hint: "delete it", from: "themes", runs: ["themes", "delete"] },
     ],
@@ -147,8 +155,8 @@ export const THINGS: Record<string, Thing> = {
     runs: ["setting", "list"],
     actions: [
       { name: "server", hint: "this server's: uploads, GIFs, SSO…", admin: true, runs: ["setting", "server"] },
-      { name: "set", example: "upload-limit 100", hint: "change one; keys are asked for, hidden", admin: true, from: "serversettings", runs: ["setting", "set"] },
-      { name: "unset", example: "upload-limit", hint: "back to the default", admin: true, from: "serversettings", runs: ["setting", "unset"] },
+      { name: "set", example: "upload-limit 100", hint: "", admin: true, hidden: true, from: "serversettings", runs: ["setting", "set"] },
+      { name: "unset", example: "upload-limit", hint: "", admin: true, hidden: true, from: "serversettings", runs: ["setting", "unset"] },
     ],
   },
   keys: {
@@ -182,7 +190,7 @@ export const THINGS: Record<string, Thing> = {
 export const BUILT_IN: ReadonlySet<string> = new Set([
   ...Object.keys(THINGS),
   ...Object.keys(THINGS).map((t) => t.slice(0, -1)),
-  ...("q quit exit help ssh export changelog clear dm msg theme themes create join j open next openthread clearchannel thinginfo archive new invite add edit delete del set leave part rename topic key mute unmute notify " +
+  ...("q quit exit help ssh export changelog clear dm msg theme themes create join j open next openthread clearchannel thinginfo configure archive new invite add edit delete del set leave part rename topic key mute unmute notify " +
     "who members people online gif giphy upload up paste view img search find s logout post more team yes").split(" "),
 ]);
 
@@ -218,9 +226,12 @@ const pluginUsage = (thing: string, t: PluginCommand): string =>
 export const isThing = (cmd: string): boolean => Object.hasOwn(THINGS, cmd);
 export const actionsOf = (thing: string, admin: boolean): Action[] => THINGS[thing]!.actions.filter((a) => !a.hidden && (admin || !a.admin));
 
+/** Also those that aren't shown: once typed, what comes after them is still suggested. */
+export const everyActionOf = (thing: string, admin: boolean): Action[] => THINGS[thing]!.actions.filter((a) => admin || !a.admin);
+
 export function usage(thing: string, admin: boolean): string {
   const rows: [string, string][] = [[`/${thing}`, THINGS[thing]!.about], ...actionsOf(thing, admin).map((a): [string, string] => [`/${thing} ${a.name}${a.example ? ` ${a.example}` : ""}`, a.hint])];
-  return [table(rows), ...(thing === "bots" ? ["They answer in a dm, or when you write @name.", "Bring one in with /invite @helper", "Read all messages: /channels set bots all"] : thing === "channels" || thing === "groups" ? [`With a connector, send what's typed: /${thing} set replies direct`] : [])].join("\n");
+  return [table(rows), ...(thing === "bots" ? ["They answer in a dm, or when you write @name.", "Bring one in with /invite @helper", "What they read: /bots configure"] : thing === "channels" || thing === "groups" ? [`With a connector, send what's typed: /${thing} configure, replies: direct`] : [])].join("\n");
 }
 
 export interface Line {

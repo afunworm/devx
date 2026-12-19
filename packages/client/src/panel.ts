@@ -215,7 +215,7 @@ export const isSwitch = (f: Field): boolean => f.choices?.length === 2 && f.choi
 
 /** What to show as its value. */
 export function shownValue(f: Field, value: string, changed: boolean): string {
-  if (f.secret) return changed ? (value ? "•••••• (new)" : "(will be forgotten)") : f.set ? "set (hidden)" : f.required ? "missing" : "not set";
+  if (f.secret) return changed ? (value ? "•••••• (new)" : "(will be forgotten)") : f.set ? "set (hidden)" : f.required ? "missing" : f.set === undefined ? "type one to change it" : "not set";
   if (isSwitch(f) && (value || f.fallback)) return (value || f.fallback) === "yes" ? "[x]" : "[ ]";
   if (value) return f.choices ? `‹ ${value} ›` : value;
   if (f.fallback) return f.choices ? `‹ ${f.fallback} ›` : `${f.fallback}${f.locked ? "" : " (default)"}`;

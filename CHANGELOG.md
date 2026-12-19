@@ -2,6 +2,13 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.9.0 (2026-12-19)
+
+- **`configure` opens a page with the settings of anything that has some**: `/channels`, `/groups`, `/threads`, `/users`, `/bots`, `/connectors`, `/plugins`, `/themes`, `/servers` and `/keys`. Without a name it's about the open one, or it asks which. `set` still works, to change one thing in one line.
+- **`/channels configure`** has the name now too, and for admins the way to its email settings, like when an email counts as read.
+- **New in those pages:** who's an admin (`/users configure`), what bots read in each channel (`/bots configure`), and a plugin's name and GitHub token.
+- **`/settings` has this device's own settings:** how it tells you about messages, and how it shows pictures. They work at once.
+
 ## 1.8.0 (2026-12-19)
 
 - **Email: `/forward tom@acme.com Can you check this?`** passes on the last email that came in, as it was, with its attachments. The line at the bottom shows who gets it.
