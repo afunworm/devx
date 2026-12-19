@@ -845,3 +845,60 @@ test("archived here: what the connector says about it is shown, and why it didn'
     await s.stop();
   }
 });
+
+test("an email with files is one line in the channel, and all of it is in its thread", async () => {
+  const s = await setup();
+  try {
+    await s.api("PUT", "", DESCRIBE);
+    await s.attach(s.support);
+    const file = (ref: string, name: string, more = "") =>
+      fetch(`${s.base}/api/connector/files?channel=${s.support}&thread=t1&ref=${ref}&name=${name}&from=Jane%20Doe${more}`, { method: "POST", headers: { authorization: `Bearer ${s.token}` }, body: "x" });
+    const { thread } = (await s.jane("m1", "Two bills, and a long story ".repeat(9), { files: 2 })).body;
+    assert.equal((await file("m1%231", "a.pdf", "&of=m1")).status, 200);
+    assert.equal((await file("m1%232", "b.pdf", "&of=m1")).status, 200);
+    await s.jane("m1#3", "c.exe isn't here", { of: "m1" });
+    const lines = () => s.bodies(s.support).filter((b) => b.includes("↳"));
+    assert.equal(lines().length, 1);
+    assert.match(lines()[0]!, /…  📎 2$/);
+    assert.ok(lines()[0]!.length < 180);
+    assert.equal(s.bodies(thread).length, 4);
+    // Without saying what it belongs to, or if that isn't known: a line of its own, as before
+    await file("f9", "d.pdf");
+    await file("f10", "e.pdf", "&of=nothing");
+    assert.equal(lines().length, 3);
+    assert.equal((await s.jane("m2", "x", { files: "two" })).status, 400);
+    // Archived in between: it's open again, so people are told
+    s.store.setArchived(thread, true);
+    await file("m1%234", "late.pdf", "&of=m1");
+    assert.equal(lines().length, 4);
+  } finally {
+    await s.stop();
+  }
+});
+
+test("guides: the one for this channel's settings, filled in, without secrets or anything that isn't a plain value", async () => {
+  const s = await setup();
+  try {
+    const settings = [{ name: "provider", about: "where", required: true, choices: ["a", "b"] }, { name: "host", about: "server", when: { provider: ["a"] } }, { name: "password", about: "its password", secret: true }];
+    const guides = [{ when: { provider: ["a"] }, text: "/connectors set {channel} host={host} {password} {other}\u001b[2J\r\nnext" }, { when: { provider: ["b"] }, text: "For b" }];
+    const d = { v: 1, about: "email", settings, guides };
+    assert.equal((await s.api("PUT", "", d)).status, 200);
+    await s.attach(s.support);
+    const guide = async () => (await call(s.base, "GET", `/api/admin/conversations/${s.support}/connector`, undefined, s.admin)).body.channel.guide;
+    assert.equal(await guide(), "", "it depends on the provider");
+    await s.set(s.support, { provider: "a", password: "hunter2" });
+    assert.equal(await guide(), "/connectors set #support host=<host> <password> {other}[2J\nnext");
+    await s.set(s.support, { host: "mail.acme.com:993" });
+    assert.match(await guide(), /host=mail\.acme\.com:993 /);
+    await s.set(s.support, { host: 'x"; Remove-Item *' });
+    assert.match(await guide(), /host=<host> /);
+    await s.set(s.support, { provider: "b" });
+    assert.equal(await guide(), "For b");
+    assert.throws(() => parseDescribe({ ...d, guides: [{ text: "" }] }), /guides\[0\]\.text/);
+    assert.throws(() => parseDescribe({ ...d, guides: [{ text: "x", when: { nope: ["a"] } }] }), /no setting nope/);
+    await s.api("PUT", "", DESCRIBE);
+    assert.equal(await guide(), undefined);
+  } finally {
+    await s.stop();
+  }
+});

@@ -115,6 +115,7 @@ export const THINGS: Record<string, Thing> = {
     actions: [
       { name: "create", example: "helpdesk", hint: "for your own program; shows its token", admin: true, runs: ["connector", "create"] },
       { name: "attach", example: "email #support", hint: "give it a channel", admin: true, from: "connectors", runs: ["connector", "attach"] },
+      { name: "setup", example: "#support", optional: true, hint: "how to, step by step", admin: true, from: "connectorchannels", runs: ["connector", "setup"] },
       { name: "set", example: "#support provider gmail", optional: true, hint: "its settings for that channel", admin: true, from: "connectorchannels", runs: ["connector", "set"] },
       { name: "unset", example: "#support signature", hint: "forget that setting", admin: true, from: "connectorchannels", runs: ["connector", "unset"] },
       { name: "plain", example: "#support on", optional: true, hint: "", admin: true, hidden: true, from: "connectorchannels", runs: ["connector", "plain"] }, // in 2.14: /channels set replies

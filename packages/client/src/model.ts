@@ -44,6 +44,8 @@ import { changeTheme, DEFAULT_THEME, hardToRead, isTheme, THEMES, themeWords, ty
 
 const PAGE = 100;
 /** Plugins' answers up to this many rows are only a note. */
+/** How often an open /connectors setup looks whether it works by now. */
+const SETUP_MS = 3000;
 const SHORT = 6;
 /** For going back to a message someone searched for: bigger steps, and how far at most. */
 const FAR_PAGE = 500;
@@ -271,6 +273,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
   /** The search result that's open. `ready`: its message is loaded. Screens bring it into view once, and mark it. */
   hit: { conversationId: number; messageId: number; ready: boolean } | null = null;
   /** What /channels clear asked to confirm. Any other command takes it back. */
+  private settingUp: number | null = null;
   private clearing: { id: number; name: string } | null = null;
   /** After how many days /settings asked to delete files. */
   private keepFiles: string | null = null;
@@ -700,6 +703,42 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     const at = ch.label?.startsWith("#") ? `${ch.label} ` : "";
     return ch.settings.filter((s) => s.required && !s.set && !s.off).map((s) => `It needs ${s.name} (${s.about}): /connectors set ${at}${s.name}${s.secret ? "" : ` ${s.example ?? s.choices?.[0] ?? "value"}`}${s.choices ? ` (or ${s.choices.slice(1).join(", ")})` : ""}`);
   }
+  private setupPage(ch: ConnectorChannel, label: string): Page {
+    const at = label.startsWith("#") ? `${label} ` : "";
+    const missing = ch.settings.filter((s) => s.required && !s.set && !s.off);
+    const lines: string[] = [];
+    if (ch.problem) lines.push(`**Problem:** ${ch.problem}`, "");
+    lines.push(...ch.settings.filter((s) => !s.off && (s.set || s.required)).map((s) => `${s.set ? "✓" : "**missing:**"} ${s.name}${s.set && !s.secret ? `: ${s.value}` : s.secret && s.set ? " (hidden)" : ""}`));
+    // Which steps there are depends on these
+    const first = ch.guide ? undefined : missing.find((s) => s.choices);
+    if (first) lines.push("", "## First", "", `Choose the ${first.name} (${first.about}). The steps for it are shown then:`, "```", ...first.choices!.map((c) => `/connectors set ${at}${first.name} ${c}`), "```");
+    else if (ch.guide) lines.push("", ch.guide);
+    else if (missing.length) lines.push("", "## What it needs", "", ...missing.flatMap((s) => [`${s.about}:`, "```", `/connectors set ${at}${s.name}${s.secret ? "" : ` ${s.example ?? "value"}`}`, "```"]));
+    const state = missing.length ? `missing: ${missing.map((s) => s.name).join(", ")}` : ch.problem ? `✗ ${ch.problem}` : "ready, no problem reported";
+    return { title: `Set up ${ch.connector} in ${label}`, hint: "You can send the commands below while you read: this page comes back after each. Esc closes it.", state, setup: ch.id, formatted: lines.join("\n") };
+  }
+  /** Shows it, and keeps it up to date while it's open: whether something works is only known a little later. */
+  private showSetup(ch: ConnectorChannel, label: string): void {
+    this.page = this.setupPage(ch, label);
+    this.settingUp = ch.id;
+    this.changed();
+    const again = () => {
+      const t: unknown = setTimeout(async () => {
+        const open = this.page?.setup === ch.id ? this.page : null;
+        if (!open) return;
+        const now = await this.deps.api.connectorAt(ch.id).catch(() => null);
+        if (this.page !== open) return;
+        const next = now && this.setupPage(now.channel, label);
+        if (next && JSON.stringify(next) !== JSON.stringify(open)) {
+          this.page = next;
+          this.changed();
+        }
+        again();
+      }, SETUP_MS);
+      (t as { unref?(): void }).unref?.(); // not in a browser
+    };
+    again();
+  }
   private channelState(ch: ConnectorChannel): string {
     const missing = ch.settings.filter((s) => s.required && !s.set && !s.off).map((s) => s.name);
     return `${missing.length ? `needs ${missing.join(", ")}` : ch.problem ? `✗ ${ch.problem}` : "ready"}${ch.plain ? `   replies: ${ch.plain.on ? "direct" : `with /${ch.plain.command}`}` : ""}`;
@@ -732,7 +771,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
         `${c.online ? "●" : "○"} ${c.name}   ${c.about || (c.known ? "" : "never connected yet")}${c.builtin ? ", comes with /dev/x" : ""}${!c.online && c.lastSeenAt ? `   not running, last seen ${formatTime(c.lastSeenAt)}` : ""}`,
         ...(c.commands.length ? [`    ${c.commands.map((x) => `/${x}`).join(" ")}`] : []),
         ...(c.leftOut.length ? [`    can't have ${c.leftOut.map((x) => `/${x}`).join(", ")}: the chat's own`] : []),
-        ...(c.channels.length ? c.channels.map((ch) => `    ${ch.label ?? "a private group"}   ${ch.label === null ? "" : this.channelState(ch)}`.trimEnd()) : [`    in no channel yet: /connectors attach ${c.name} #channel`]),
+        ...(c.channels.length ? c.channels.map((ch) => `    ${ch.label ?? "a private group"}   ${ch.label === null ? "" : this.channelState(ch)}${ch.label?.startsWith("#") && (ch.problem || this.needsOf(ch).length) ? `\n      how to: /connectors setup ${ch.label}` : ""}`.trimEnd()) : [`    in no channel yet: /connectors attach ${c.name} #channel`]),
       ];
       return this.show(["Connectors (/connectors help: what you can do):", ...connectors.flatMap(row)].join("\n"), still);
     }
@@ -768,14 +807,21 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     }
     const name = at.label.startsWith("#") ? `${at.label} ` : ""; // a group has to be open
     const saved = (ch: ConnectorChannel, text: string) => {
+      if (this.settingUp === at.id && this.watched) return this.showSetup(ch, at.label);
       const needs = this.needsOf(ch);
-      this.say([text, ...(needs.length ? needs : [`It has all it needs, and tries it now. /connectors shows whether it works.`])].join("\n"));
+      this.say([text, ...(ch.settings.length && (needs.length || ch.guide !== undefined) ? [`Step by step: /connectors setup ${name}`.trimEnd()] : []), ...(needs.length ? needs : [`It has all it needs, and tries it now. /connectors shows whether it works.`])].join("\n"));
     };
     switch (action) {
       case "attach": {
         if (words.length) return this.say("Usage: /connectors attach email #support", "error");
         const { channel } = await api.attachConnector(first, at.id);
         return channel.settings.length ? saved(channel, `${channel.connector} is in ${at.label} now.`) : this.say(`${channel.connector} is in ${at.label} now. Once it runs, /connectors set ${name}shows its settings.`);
+      }
+      case "setup": {
+        if (words.length) return this.say("Usage: /connectors setup #support", "error");
+        const { channel } = await api.connectorAt(at.id);
+        if (!channel.settings.length) return this.say(`${channel.connector} has nothing to set${channel.problem ? "" : ", or it hasn't connected yet"}.`);
+        return this.showSetup(channel, at.label);
       }
       case "detach": {
         if (words.length) return this.say("Usage: /connectors detach #support", "error");
@@ -1332,6 +1378,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
 
   closePage(): void {
     this.page = null;
+    this.settingUp = null;
     this.uncovered();
     this.changed();
   }
@@ -1454,7 +1501,10 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
 
   async submit(raw: string): Promise<void> {
     const text = raw.trim();
+    const { settingUp } = this;
     if (this.page && text) this.closePage(); // what it does shows in the conversation, or on a page of its own
+    // /connectors setup comes back after each of its commands, also when one asked for a password in between
+    if (/^\/connectors? (set|unset) /i.test(text) || this.asking) this.settingUp = settingUp;
     this.moves++;
     if (this.asking) {
       const { done } = this.asking;

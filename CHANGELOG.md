@@ -2,6 +2,12 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.2.0 (2026-12-19)
+
+- **`/connectors setup #channel`** shows how to set up email, step by step, over the whole window: what to click at Microsoft, Google or another provider, commands to copy with your own values in them, and what to do when something doesn't work. It comes back after each command, and says at the top what's missing or wrong.
+- **An email with attachments is one line in the channel**, with 📎 and how many there are. The files are in its thread, when you `/open` it. Emails that are there already stay as they are.
+- The web app has a copy button on code blocks.
+
 ## 1.1.0 (2026-12-19)
 
 - **Formatting in messages:** `**bold**`, `*italic*`, code in backticks, code blocks, lists, quotes, tables and links like `[text](https://example.com)`. In the terminal and the web app, for people and bots.

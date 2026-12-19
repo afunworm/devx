@@ -150,7 +150,7 @@ class Desk {
     const thread: ThreadInput = { ref: m.thread, title: titleOf(m.subject), to: shownTo(data), data };
     const at = m.at && !Number.isNaN(m.at.getTime()) ? m.at : undefined;
     const details = { title: m.subject.trim() || "(no subject)", to: who(m.to), cc: who(m.cc), ...(at ? { at } : {}) };
-    const message = (text: string) => this.channel.message({ ref: m.ref, from, how, text, thread, details, answers: m.answers.slice(0, 100) });
+    const message = (text: string) => this.channel.message({ ref: m.ref, from, how, text, thread, details, files: m.files.length, answers: m.answers.slice(0, 100) });
     let into: string | null;
     let shown = true;
     try {
@@ -166,10 +166,10 @@ class Desk {
     for (const [i, f] of m.files.entries()) {
       const ref = `${m.ref}#${i + 1}`;
       try {
-        await this.channel.file({ ref, from, how, name: f.name, content: await f.content(), thread: into });
+        await this.channel.file({ ref, of: m.ref, from, how, name: f.name, content: await f.content(), thread: into });
       } catch (err) {
         if (!(err instanceof ApiError) || ![400, 413].includes(err.status)) throw err;
-        await this.channel.message({ ref, from, how, text: `📎 ${f.name.slice(0, 200)} isn't here, only in the mailbox: ${err.message}`, thread: { ref: into } });
+        await this.channel.message({ ref, of: m.ref, from, how, text: `📎 ${f.name.slice(0, 200)} isn't here, only in the mailbox: ${err.message}`, thread: { ref: into } });
       }
     }
     if (shown && !m.out && this.channel.settings["mark-read"] === "always") await m.markRead().catch((err: Error) => this.log(`${this.channel.name}: couldn't mark an email as read: ${err.message}`));

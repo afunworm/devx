@@ -164,11 +164,11 @@ export function complete(text: string, ctx: CompletionContext): { word: string; 
       }
       if (from === "connectors") return none;
       const channels = all.flatMap((c) => c.channels.map((x) => ({ ...x, about: c.name }))).filter((x) => x.label?.startsWith("#"));
-      if (args.length === 3) return found(channels.filter((x) => x.label!.startsWith(`#${low.replace(/^#/, "")}`)).map((x) => ({ insert: what === "detach" ? x.label! : `${x.label} `, label: x.label!, hint: x.about })));
+      if (args.length === 3) return found(channels.filter((x) => x.label!.startsWith(`#${low.replace(/^#/, "")}`)).map((x) => ({ insert: what === "detach" || what === "setup" ? x.label! : `${x.label} `, label: x.label!, hint: x.about })));
       const picked = channels.find((x) => x.label === args[2]!.toLowerCase());
       const valued = what === "set" && args.length === 5 ? picked?.settings.find((s) => s.name === args[3]!.toLowerCase()) : undefined;
       if (valued?.choices) return options(valued.choices.map((c) => [c, ""]));
-      if (args.length > 4 || what === "detach" || !picked) return none;
+      if (args.length > 4 || what === "detach" || what === "setup" || !picked) return none;
       return found(
         picked.settings
           .filter((s) => s.name.startsWith(low) && (what === "set" ? !s.off : s.set))

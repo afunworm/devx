@@ -1,6 +1,9 @@
 // What the email connector says about itself: its settings and commands (CONNECTORS.md). Without any mail code, so the server can
 // show it before the connector runs.
 import type { Command, Setting } from "devx/connector";
+import { guides } from "./guides.js";
+
+export { guides };
 
 const IMAP = ["gmail", "imap"];
 
@@ -36,4 +39,4 @@ export const commands = {
 } satisfies Record<string, Omit<Command, "run">>;
 
 export const about = "mailboxes: Gmail, Microsoft 365, IMAP";
-export const describe = { v: 1, about, settings, commands: Object.entries(commands).map(([name, c]) => ({ name, ...c })) };
+export const describe = { v: 1, about, settings, guides, commands: Object.entries(commands).map(([name, c]) => ({ name, ...c })) };

@@ -1,7 +1,7 @@
 // /dev/x in the browser, for phones: the terminal's look, with one panel at a time.
 // The chat itself (state, commands, suggestions) is the terminal client's ChatModel.
 import { formatBytes, type FileInfo, type GifHit, type Message } from "@devx/protocol";
-import { Api, blocksOf, buildItems, tableWidth, type Block, type Span, ChatModel, choices, formatTime, gifName, isHeading, linkify, detailLines, outMarks, pageBlocks, people, write, splitCommands, splitNames, userColor, type Choice, type ChoiceChannel, type ConnState, type Item } from "devx/web";
+import { Api, blocksOf, buildItems, parseMarkdown, tableWidth, type Block, type Span, ChatModel, choices, formatTime, gifName, isHeading, linkify, detailLines, outMarks, pageBlocks, people, write, splitCommands, splitNames, userColor, type Choice, type ChoiceChannel, type ConnState, type Item } from "devx/web";
 import { copyText, h, sync } from "./dom.js";
 import { login } from "./login.js";
 import { Socket } from "./socket.js";
@@ -276,15 +276,17 @@ function chat() {
     const italic = s.italic ? h("em", {}, look) : look;
     return s.bold ? h("strong", {}, italic) : italic;
   };
+  const copyButton = (t: string) =>
+    h("button", { class: "copy", type: "button", text: "copy", on: { click: (e: Event) => ((e.currentTarget as HTMLElement).textContent = copyText(t) ? "copied" : "didn't work") } });
   /** A message's formatting. Only text and these elements: nothing in it is ever HTML. */
   const block = (b: Block): HTMLElement => {
     switch (b.kind) {
       case "code":
-        return h("div", { class: "code" }, b.lang && h("div", { class: "dim", text: b.lang }), h("pre", { text: b.text }));
+        return h("div", { class: "code" }, b.lang && h("div", { class: "dim", text: b.lang }), copyButton(b.text), h("pre", { text: b.text }));
       case "rule":
         return h("hr", {});
       case "item": {
-        const el = h("div", { class: "item" }, h("span", { text: b.mark }), h("div", {}, ...b.spans.map(span)));
+        const el = h("div", { class: "md-item" }, h("span", { text: b.mark }), h("div", {}, ...b.spans.map(span)));
         el.style.paddingLeft = `${b.indent}ch`;
         return el;
       }
@@ -300,7 +302,7 @@ function chat() {
           ),
         );
       default:
-        return h("div", { class: b.kind }, ...(b.spans.length ? b.spans.map(span) : [h("br", {})]));
+        return h("div", { class: `md-${b.kind}` }, ...(b.spans.length ? b.spans.map(span) : [h("br", {})]));
     }
   };
 
@@ -679,8 +681,12 @@ function chat() {
     const step = k.startsWith("Arrow") ? 40 : pageText.clientHeight - 40;
     pageText.scrollBy({ top: k.endsWith("Up") ? -step : step });
   }
+  /** The /connectors setup that was shown last, and how far it was read: it closes for every command that's sent, and goes on there. */
+  let pageSetup: number | undefined;
+  let pageTop = 0;
   function renderPage() {
     const { page } = model;
+    if (pageSetup !== undefined && !pageBox.hidden) pageTop = pageText.scrollTop;
     main.classList.toggle("paged", !!page);
     pageBox.hidden = !page;
     if (!page) return pageText.replaceChildren();
@@ -690,10 +696,15 @@ function chat() {
     const body =
       "text" in page
         ? page.text.split("\n").map((l) => (!page.answer && isHeading(l) ? h("h2", { text: l }) : h("div", { class: "line" }, ...linked(l, page.answer ? undefined : commands, page.links))))
-        : pageBlocks(page.markdown).map((b) => h(b.kind === "heading" ? "h2" : "p", { class: b.kind, text: b.text }));
-    pageText.replaceChildren(...(page.hint ? [h("p", { class: "dim" }, ...commands(page.hint))] : []), ...body);
-    pageText.scrollTop = 0;
+        : "formatted" in page
+          ? [h("div", { class: "body" }, ...(parseMarkdown(page.formatted, true) ?? []).map(block))]
+          : pageBlocks(page.markdown).map((b) => h(b.kind === "heading" ? "h2" : "p", { class: b.kind, text: b.text }));
+    const same = page.setup !== undefined && page.setup === pageSetup;
+    pageSetup = page.setup;
+    pageText.replaceChildren(...(page.state ? [h("p", { class: page.state.startsWith("ready") ? "online" : "connecting", text: page.state })] : []), ...(page.hint ? [h("p", { class: "dim" }, ...commands(page.hint))] : []), ...body);
+    pageText.scrollTop = same ? pageTop : 0;
     fitPage();
+    if (same) return;
     // On a phone the keyboard would cover most of it. With a real one, go on typing.
     if (window.matchMedia("(pointer: fine)").matches) input.focus();
     else input.blur();

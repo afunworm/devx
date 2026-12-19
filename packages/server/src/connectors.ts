@@ -37,12 +37,15 @@ const MAX_REF = 1_000;
 const MAX_EVENTS = 50;
 /** The line in the channel about a new conversation. */
 const MAX_PREVIEW = 160;
+const MAX_GUIDES = 10;
+const MAX_GUIDE = 12_000;
 
 type Obj = Record<string, unknown>;
 interface Described {
   about: string;
   settings: ConnectorSetting[];
   commands: ConnectorCommand[];
+  guides?: { text: string; when?: Record<string, string[]> }[];
   leftOut: string[];
   /** It wants to know who's typing for outside, and says who's typing there. */
   typing?: true;
@@ -108,7 +111,15 @@ export interface ConnectorHost {
 }
 
 /** Is it used, with these other settings? */
-const applies = (s: ConnectorSetting, values: Record<string, string>): boolean => Object.entries(s.when ?? {}).every(([name, some]) => some.includes(values[name] ?? ""));
+const applies = (s: Pick<ConnectorSetting, "when">, values: Record<string, string>): boolean => Object.entries(s.when ?? {}).every(([name, some]) => some.includes(values[name] ?? ""));
+
+/** Puts the channel and what's set already into a guide. A value that could be more than a value, in a command that's copied, stays out. */
+export const fillGuide = (text: string, channel: string, settings: ConnectorSetting[], values: Record<string, string>): string =>
+  text.replace(/\{channel\} ?/g, channel && `${channel} `).replace(/\{([a-z][a-z0-9-]*)\}/g, (all, name: string) => {
+    const s = settings.find((x) => x.name === name);
+    if (!s) return all;
+    return !s.secret && /^[\w.@:+-]+$/.test(values[name] ?? "") ? values[name]! : `<${name}>`;
+  });
 
 /** Checks what a connector says about itself. One mistake makes all of it invalid, with a message that says which. */
 export function parseDescribe(body: unknown): Described {
@@ -147,6 +158,12 @@ export function parseDescribe(body: unknown): Described {
       ...flag(c.plain, at, "plain"),
     };
   });
+  const guides = list(body.guides, "guides", MAX_GUIDES).map((g, i) => {
+    const at = `guides[${i}]`;
+    if (typeof g.text !== "string" || !g.text.trim() || g.text.length > MAX_GUIDE) bad(`${at}.text must be text, at most ${MAX_GUIDE} characters`);
+    return { text: (g.text as string).replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ""), ...when(g.when, at) };
+  });
+  for (const [i, g] of guides.entries()) for (const name of Object.keys(g.when ?? {})) if (!settings.some((o) => o.name === name)) bad(`guides[${i}].when: there's no setting ${cleanLine(name, 40)}`);
   once(settings.map((s) => s.name), "settings");
   for (const s of settings) for (const name of Object.keys(s.when ?? {})) if (name === s.name || !settings.some((o) => o.name === name && !o.when)) bad(`${s.name}.when: ${cleanLine(name, 40)} must be another setting, that's always used`);
   once(commands.map((c) => c.name), "commands");
@@ -154,6 +171,7 @@ export function parseDescribe(body: unknown): Described {
   return {
     about: text(body.about, "about", 120),
     settings,
+    ...(guides.length ? { guides } : {}),
     commands: commands.filter((c) => !BUILT_IN.has(c.name)),
     leftOut: commands.filter((c) => BUILT_IN.has(c.name)).map((c) => c.name),
     ...flag(body.typing, "the description", "typing"),
@@ -277,13 +295,16 @@ export class Connectors {
     // A private group is nobody's business who isn't in it: not its name, nor what's connected to it.
     const label = type === "channel" ? `#${channel}` : this.store.isMember(channelId, me.id) ? `◆ ${channel}` : null;
     const values = label === null ? {} : this.values(channelId);
+    const { guides, settings = [] } = this.described(connectorId) ?? {};
+    const guide = guides?.filter((g) => applies(g, values)).map((g) => fillGuide(g.text, label!.startsWith("#") ? label! : "", settings, values)).join("\n\n");
     return {
       id: channelId,
       label,
       connector: name,
       problem: label === null ? null : problem,
       ...(label !== null && command ? { plain: { command, on: plain === command } } : {}),
-      settings: label === null ? [] : (this.described(connectorId)?.settings ?? []).map((s) => ({ ...s, set: s.name in values, ...(applies(s, values) ? {} : { off: true }), ...(!s.secret && s.name in values ? { value: values[s.name]! } : {}) })),
+      ...(label !== null && guide !== undefined ? { guide } : {}),
+      settings: label === null ? [] : settings.map((s) => ({ ...s, set: s.name in values, ...(applies(s, values) ? {} : { off: true }), ...(!s.secret && s.name in values ? { value: values[s.name]! } : {}) })),
     };
   }
 
@@ -589,7 +610,7 @@ export class Connectors {
   }
 
   /** Posts something from outside. `add` puts it in the conversation. */
-  private arrive(connectorId: number, channelId: number, thread: Obj | null, ref: string, outside: NonNullable<Message["outside"]>, preview: string, add: (conversationId: number, extra: MessageExtra) => Message) {
+  private arrive(connectorId: number, channelId: number, thread: Obj | null, ref: string, outside: NonNullable<Message["outside"]>, preview: string, add: (conversationId: number, extra: MessageExtra) => Message, { of, files = 0 }: { of?: string; files?: number } = {}) {
     // Archiving comes last: the message itself may reopen the thread.
     const { archived, ...rest } = thread ?? {};
     // Only for a new one: people may have renamed it since.
@@ -599,7 +620,9 @@ export class Connectors {
     let announce = false;
     if (saved && !outside.how) {
       const reopen = this.store.isArchived(id);
-      announce = saved.created || reopen || !this.store.memberIds(id).length;
+      // What belongs to a message isn't news of its own: the channel has that message's line already.
+      const part = of !== undefined && !!this.had(channelId, of);
+      announce = saved.created || reopen || (!part && !this.store.memberIds(id).length);
       if (reopen) {
         this.store.setArchived(id, false);
         this.host.push(id);
@@ -614,7 +637,8 @@ export class Connectors {
     if (announce && archived !== true) {
       // Nobody is in the thread yet, or not everyone knows it's open again, so it's said in the channel.
       const line = `↳ ${this.conversation(id).name}: ${preview.replace(/\s+/g, " ").trim()}`;
-      const body = withoutMentions(line.length > MAX_PREVIEW ? `${cleanLine(line, MAX_PREVIEW - 1)}…` : line, this.names());
+      const more = files ? `  📎 ${files}` : "";
+      const body = withoutMentions(line.length + more.length > MAX_PREVIEW ? `${cleanLine(line, MAX_PREVIEW - 1 - more.length)}…${more}` : line + more, this.names());
       const { details: _, ...from } = outside; // only in the conversation itself
       this.host.publish(channelId, this.store.addMessage(channelId, connectorId, body, "text", null, undefined, { outside: from, threadId: id }));
     }
@@ -649,8 +673,10 @@ export class Connectors {
         break;
       }
     }
+    const files = body.files === undefined ? 0 : Number.isInteger(body.files) && (body.files as number) >= 0 && (body.files as number) <= 999 ? (body.files as number) : bad("files must be how many there are");
+    const of = body.of === undefined ? undefined : this.ref(body.of, "of");
     this.mayPost(connectorId);
-    return this.arrive(connectorId, channelId, thread, ref, outside, text, (id, extra) => this.store.addMessage(id, connectorId, text, "text", null, undefined, extra));
+    return this.arrive(connectorId, channelId, thread, ref, outside, text, (id, extra) => this.store.addMessage(id, connectorId, text, "text", null, undefined, extra), { of, files });
   }
 
   /** It was changed or deleted (text null) at the other side. */
@@ -682,6 +708,7 @@ export class Connectors {
     }
     const thread = q("thread") === undefined ? null : { ref: this.ref(q("thread"), "thread") };
     if (thread && this.threadId(channelId, thread.ref) === null) throw new ConnectorError(404, "There's no thread with that ref yet: post its message first");
+    const of = q("of") === undefined ? undefined : this.ref(q("of"), "of");
     const outside = this.outside({ name: q("from"), address: q("address") }, q("how"));
     const name = cleanFileName(q("name") ?? "");
     const max = this.host.maxUploadBytes();
@@ -701,7 +728,7 @@ export class Connectors {
       return this.arrive(connectorId, channelId, thread, ref, outside, label, (conversationId, extra) => {
         this.store.createFile({ id, userId: connectorId, name, size, contentType: contentTypeFor(name) });
         return this.store.attachFile(id, conversationId, connectorId, label, extra);
-      });
+      }, { of });
     } finally {
       if (!this.store.getFile(id)) removeFile(this.host.fileDir, id);
     }
@@ -722,7 +749,7 @@ export class Connectors {
       this.db.prepare("UPDATE connector_channels SET problem = ? WHERE conversation_id = ?").run(problem, id);
       const { name } = this.at(id)!;
       if (problem !== before) this.host.log(`connector ${name}, conversation ${id}: ${problem ?? "works again"}`);
-      if (problem && !before) for (const u of this.store.listUsers()) if (u.isAdmin && this.store.isMember(id, u.id)) this.host.notice(u.id, `The connector ${name} has a problem in ${this.label(id)}: ${problem}`);
+      if (problem && !before) for (const u of this.store.listUsers()) if (u.isAdmin && this.store.isMember(id, u.id)) this.host.notice(u.id, `The connector ${name} has a problem in ${this.label(id)}: ${problem}. Step by step: /connectors setup ${this.label(id).startsWith("#") ? this.label(id) : "there"}`);
     }
     return { ok: true };
   }

@@ -1,8 +1,21 @@
 // What gets a page of its own: lists, help and plugins' longer answers as they are, and longer texts in simple
 // Markdown (headings, lists and paragraphs).
 import { displayWidth, linkify } from "./format.js";
+import type { Span } from "./markdown.js";
 
-export type Page = { title: string; hint?: string } & ({ markdown: string } | PageText);
+export type Page = {
+  title: string;
+  hint?: string;
+  /** Next to the title, also after scrolling. */
+  state?: string;
+  /** What /connectors setup is about: this conversation. */
+  setup?: number;
+} & ({ markdown: string } | Formatted | PageText);
+
+/** With all the formatting of messages. It takes the whole window, so that commands can be copied from it. */
+export interface Formatted {
+  formatted: string;
+}
 
 export interface PageText {
   text: string;
@@ -13,7 +26,7 @@ export interface PageText {
 }
 
 export interface PageRow {
-  parts: { text: string; url?: string }[];
+  parts: Span[];
   heading?: boolean;
 }
 

@@ -101,12 +101,15 @@ function useLayout() {
   return { columns, rows, width, height, showSidebar, sideW, mainW: width - 2 - sideW - (showSidebar ? 1 : 0) /* outer borders, gap */, bodyH: height - 1 /* status */ - 2 /* outer border */ - 2 /* input + its top border */ };
 }
 
-function Frame({ hub, choosing = null, input, status, children }: { hub: Hub; choosing?: Choosing | null; input: React.ReactNode; status: React.ReactNode; children: React.ReactNode }) {
+/** `wide`: without the list and the lines at the sides, so that what's selected with the mouse has nothing else in it. */
+function Frame({ hub, wide, choosing = null, input, status, children }: { hub: Hub; wide?: boolean; choosing?: Choosing | null; input: React.ReactNode; status: React.ReactNode; children: React.ReactNode }) {
   const theme = useTheme();
-  const { width, height, showSidebar, sideW, mainW, bodyH } = useLayout();
+  const { width, height, showSidebar: room, sideW, mainW: main, bodyH } = useLayout();
+  const showSidebar = room && !wide;
+  const mainW = wide ? width : main;
   return (
     <Box flexDirection="column" width={width} height={height}>
-      <Box flexDirection="column" borderStyle="round" borderColor={theme.border} width={width} height={height - 1}>
+      <Box flexDirection="column" borderStyle="round" borderColor={theme.border} borderLeft={!wide} borderRight={!wide} width={width} height={height - 1}>
         <Box height={bodyH}>
           {showSidebar ? <Sidebar hub={hub} width={sideW} height={bodyH} choosing={choosing} /> : null}
           {showSidebar ? <Box width={1} /> : null}
@@ -216,6 +219,7 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
   const [switcher, setSwitcher] = useState(false);
   /** Choosing someone in the sidebar (Ctrl+P). */
   const [choosing, setChoosing] = useState<Choosing | null>(null);
+  const tops = useRef(new Map<number, number>());
   const [scroll, setScroll] = useState(0);
   /** What /search found is on screen. */
   const results = !switcher && model.results?.open ? model.results : null;
@@ -458,6 +462,7 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
     <Frame
       hub={hub}
       choosing={choosing}
+      wide={!!page && "formatted" in page}
       input={
         <>
           {where ? <Text color={serverColor(theme, hub, session)} bold>{`${where} `}</Text> : null}
@@ -511,7 +516,7 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
         />
       ) : page ? (
         <>
-          <Page page={page} plugins={model.pluginNames} width={mainW} height={bodyH - sugH} keys={choosing ? "off" : menuOpen ? "menu" : input ? "typing" : "all"} onClose={() => model.closePage()} />
+          <Page page={page} plugins={model.pluginNames} width={"formatted" in page ? width : mainW} height={bodyH - sugH} keys={choosing ? "off" : menuOpen ? "menu" : input ? "typing" : "all"} onClose={() => model.closePage()} tops={tops.current} />
           {menuOpen ? <Suggestions items={suggestions.items} selected={sugAt} width={mainW} height={sugH} /> : null}
         </>
       ) : results ? (

@@ -4,6 +4,8 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
+import { fillGuide, parseDescribe } from "../connectors.js";
+import { describe } from "./describe.js";
 import { call, connect, start } from "../testkit.js";
 import { emailConnector } from "./connector.js";
 import { parseMail } from "./imap.js";
@@ -39,6 +41,25 @@ test("answers are shown without the earlier emails below them, and nothing else 
   assert.deepEqual([reSubject("Order"), reSubject("RE: Order")], ["Re: Order", "RE: Order"]);
   assert.equal(who([{ name: "Jane", address: "jane@x.com" }, { name: "", address: "tom@x.com" }]), "Jane <jane@x.com>, tom@x.com");
   assert.match(who(Array.from({ length: 30 }, (_, i) => ({ name: "", address: `person${i}@example.com` }))), /person0@example\.com, .* and \d+ more$/);
+});
+
+test("the setup guides: one for every provider, about settings that exist, with commands short enough to copy", () => {
+  const { settings, guides } = parseDescribe(describe);
+  const names = new Set(["channel", ...settings.map((x) => x.name)]);
+  for (const provider of settings.find((x) => x.name === "provider")!.choices!) {
+    const mine = guides!.filter((g) => g.when?.provider?.includes(provider));
+    assert.equal(mine.length, 1, provider);
+    const [{ text }] = mine as [{ text: string }];
+    for (const [, name] of text.matchAll(/\{([a-z][a-z-]*)\}/g)) assert.ok(names.has(name!), name);
+    for (const x of settings.filter((x) => x.required && x.name !== "provider" && x.when?.provider?.includes(provider))) assert.match(text, new RegExp(`/connectors set \\{channel\\} ${x.name}\\b`), x.name);
+    const filled = fillGuide(text, "#support", settings, { address: "support@acme.com", "client-id": "00000000-0000-0000-0000-000000000000" });
+    let code = false;
+    for (const line of filled.split("\n")) {
+      if (line.startsWith("```")) code = !code;
+      else if (code) assert.ok(line.length <= 74, line);
+    }
+    assert.equal(code, false);
+  }
 });
 
 test("/compose: who, subject and text", () => {
@@ -274,9 +295,10 @@ test("Microsoft 365: in, out, files, trash, and what's wrong", async () => {
     const first = g.add({ from: person("jane@x.com", "Jane"), toRecipients: [person("support@acme.com"), person("tom@x.com", "Tom")], ccRecipients: [person("SUPPORT@acme.com"), person("cc@x.com")], body: { content: "Where is it?\r\n[cid:shot]" }, files: [{ id: "a", name: "shot.png", isInline: true, content: Buffer.alloc(20_000) }, { id: "b", name: "logo.png", isInline: true, content: Buffer.alloc(100) }] });
     await until("the thread", () => s.threads(id).length);
     const [t] = s.threads(id);
-    s.store.addMember(t!.id, s.mary);
     assert.equal(t!.name, "Order");
     await until("the picture", () => s.bodies(t!.id).length === 2);
+    s.store.addMember(t!.id, s.mary); // only now: the channel has one line for it all, also while nobody is in the thread
+    assert.deepEqual(s.bodies(id).filter((b) => b.includes("↳")).map((b) => b.replace(/^.*?↳/, "↳")), ["↳ Order: Where is it? [cid:shot]  📎 1"]);
     assert.match(s.bodies(t!.id).join("\n"), /^Jane ⇄: Where is it\?\n\[cid:shot\]\nJane ⇄: 📎 shot\.png/);
     assert.deepEqual(s.store.getConversation(t!.id, s.mary)!.connector!.to, { "": "Jane <jane@x.com>", replyall: "Jane <jane@x.com>, Tom <tom@x.com>, cc@x.com" });
 

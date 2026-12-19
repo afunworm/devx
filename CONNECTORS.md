@@ -120,6 +120,21 @@ Up to 30. `name` is `a-z`, `0-9` and `-`, a letter first. `about` says what it i
 
 Every value is text. Check it in `open`, and throw an error that says what's wrong.
 
+### Guides
+
+Optional, /dev/x 1.2 or newer (older servers ignore it): how to set it up, step by step. `/connectors setup #channel` shows it on a page of its own, with what's missing and what's wrong. Without one, that page lists the missing settings.
+
+```js
+guides: [
+  {
+    when: { provider: ["gmail"] }, // like a setting's; leave it out if there's one guide for all
+    text: "## 1. Make an app password\n…\n\n```\n/connectors set {channel} password\n```",
+  },
+],
+```
+
+Up to 10, each with up to 12000 characters of Markdown: headings, lists, tables, links and code blocks. `{channel}` becomes the channel, and `{name-of-a-setting}` its value, or `<name-of-a-setting>` if it isn't set, is a secret, or has anything but letters, digits and `. _ @ : + -`. Put every command in a code block, with lines of at most 74 characters, so people can copy them.
+
 ## Commands
 
 Up to 30. They're only suggested, and only work, in your channels. Two connectors can have the same command.
@@ -167,6 +182,7 @@ A command with `sends` in a thread shows in the thread at once, as "sending", th
 - `assignee`: a username, or `null`. They must be in the channel, and then follow the thread. If they aren't, you get an error you can pass on as it is.
 - `pinned`, `archived`: true or false. Archive a thread when it's closed at your side.
 - `how`: `"in"` from outside (the default), `"out"` sent to them from elsewhere, like from a phone's mail app, `"note"` an internal note kept there.
+- `files` in a message and `of` in what belongs to it (/dev/x 1.2 or newer, older servers ignore it): post the message with `files: 2`, then its two files with `of: "<the message's ref>"`. The channel then has one line for all of it, with 📎 2. Without `of`, each file of a thread that nobody follows yet gets a line of its own. A message can have `of` too.
 - `details` in a message (2.16 or newer, older servers ignore it): what an email says above its text, like `{"title": "Re: Invoice 1042", "to": "support@acme.com", "cc": "tom@acme.com", "at": "2026-12-19T10:02:00Z"}`. All of it is optional. The chat shows it above the message, with the sender's name and address. `at` is when it was written, shown in each reader's own time. `title` can have 200 characters, `to` and `cc` 300. Leave it out for chats, where it would only be in the way.
 - Without `thread`, a message goes into the channel itself. For feeds and alerts.
 - An `@name` in what you post mentions nobody.
@@ -261,7 +277,7 @@ Ask again right away, always. A connector that isn't asking counts as not runnin
 The answer is `{"id", "thread", "ref"}`: `ref` is the thread's, and not always the one you sent (see `answers`). `"repeated": true`: it was here already.
 
 - `POST /api/connector/messages/change` with `{"channel", "ref", "text"}`: it was changed there. `"text": null`: deleted.
-- `POST /api/connector/files?channel=7&thread=…&ref=…&name=photo.jpg&from=Jane%20Doe&address=…`: a file. The body is the file itself. The thread must exist.
+- `POST /api/connector/files?channel=7&thread=…&ref=…&name=photo.jpg&from=Jane%20Doe&address=…&of=…`: a file. The body is the file itself. The thread must exist.
 - `POST /api/connector/threads` with `{"channel", "ref", …}`: change a thread without a message.
 - `POST /api/connector/channel` with `{"channel", "state"}` or `{"channel", "problem"}`.
 

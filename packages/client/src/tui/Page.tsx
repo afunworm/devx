@@ -2,6 +2,7 @@
 // You can type below it meanwhile, so it only takes the keys that the input has no use for.
 import React, { useState } from "react";
 import { Box, Text, useInput } from "ink";
+import { layout, parseMarkdown } from "../markdown.js";
 import { pageLines, textRows, type Page as Content, type PageRow } from "../page.js";
 import { Link } from "./Link.js";
 import { Dim, Hint, useTheme } from "./theme.js";
@@ -14,16 +15,18 @@ interface Props {
   /** off: something else has the keyboard. typing: there's text in the input, so ↑/↓ are its keys. menu: so is Esc. */
   keys: "all" | "typing" | "menu" | "off";
   onClose(): void;
+  /** How far each /connectors setup was read: it closes for every command that's sent, and goes on there. */
+  tops: Map<number, number>;
 }
 
-export function Page({ page, plugins, width, height, keys, onClose }: Props) {
+export function Page({ page, plugins, width, height, keys, onClose, tops }: Props) {
   const theme = useTheme();
   const [scroll, setScroll] = useState({ page, top: 0 });
-  const top = scroll.page === page ? scroll.top : 0; // another page starts at its top
+  const top = page.setup !== undefined ? (tops.get(page.setup) ?? 0) : scroll.page === page ? scroll.top : 0; // another page starts at its top
   const answer = "text" in page && page.answer;
-  const body: (PageRow & { dim?: boolean })[] = "text" in page ? textRows(page, width - 1) : pageLines(page.markdown, width - 1).map(({ text, heading }) => ({ parts: [{ text }], heading }));
+  const body: (PageRow & { dim?: boolean })[] = "text" in page ? textRows(page, width - 1) : "formatted" in page ? layout(parseMarkdown(page.formatted, true) ?? [], width - 1).map((parts) => ({ parts })) : pageLines(page.markdown, width - 1).map(({ text, heading }) => ({ parts: [{ text }], heading }));
   const lines = page.hint ? [...textRows({ text: page.hint }, width - 1).map((r) => ({ ...r, dim: true })), { parts: [] }, ...body] : body;
-  const visible = Math.max(1, height - 2);
+  const visible = Math.max(1, height - (page.state ? 3 : 2));
   const last = Math.max(0, lines.length - visible);
   const at = Math.min(top, last); // the window may have grown
   useInput(
@@ -32,7 +35,10 @@ export function Page({ page, plugins, width, height, keys, onClose }: Props) {
       if (key.meta) return;
       const free = keys === "all";
       const to = key.pageUp ? at - visible + 1 : key.pageDown ? at + visible - 1 : free && key.upArrow ? at - 1 : free && key.downArrow ? at + 1 : free && key.home ? 0 : free && key.end ? last : at;
-      if (to !== at) setScroll({ page, top: Math.max(0, Math.min(last, to)) });
+      if (to === at) return;
+      const next = Math.max(0, Math.min(last, to));
+      if (page.setup !== undefined) tops.set(page.setup, next);
+      setScroll({ page, top: next });
     },
     { isActive: keys !== "off" },
   );
@@ -41,6 +47,11 @@ export function Page({ page, plugins, width, height, keys, onClose }: Props) {
       <Text bold color={theme.title} wrap="truncate">
         {page.title}
       </Text>
+      {page.state ? (
+        <Text wrap="truncate" color={page.state.startsWith("ready") ? theme.ok : theme.warn}>
+          {page.state}
+        </Text>
+      ) : null}
       <Dim>{`↑↓ PgUp PgDn scroll · Esc close${last ? ` · ${Math.round((at / last) * 100)}%` : ""}`.padEnd(width).slice(0, width)}</Dim>
       {lines.slice(at, at + visible).map((l, i) => (
         <Text key={at + i} bold={l.heading} color={l.heading ? theme.accent : l.dim ? (theme.dim ?? "gray") : theme.text} wrap="truncate">
@@ -50,6 +61,10 @@ export function Page({ page, plugins, width, height, keys, onClose }: Props) {
                   <Link key={j} url={p.url}>
                     {p.text}
                   </Link>
+                ) : "formatted" in page ? (
+                  <Text key={j} bold={!!p.bold} italic={!!p.italic} color={p.code ? theme.accent : p.dim ? (theme.dim ?? "gray") : undefined}>
+                    {p.text || " "}
+                  </Text>
                 ) : answer || "markdown" in page ? (
                   <Text key={j}>{p.text || " "}</Text>
                 ) : (

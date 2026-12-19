@@ -182,7 +182,7 @@ test("help fits next to the sidebar on 80 columns, and scrolling stops at the to
 });
 
 /** The page that's open. */
-const pageText = (m: ChatModel) => (m.page ? [m.page.title, m.page.hint, "text" in m.page ? m.page.text : m.page.markdown].filter((x) => x !== undefined).join("\n") : "");
+const pageText = (m: ChatModel) => (m.page ? [m.page.title, m.page.hint, "text" in m.page ? m.page.text : "formatted" in m.page ? m.page.formatted : m.page.markdown].filter((x) => x !== undefined).join("\n") : "");
 /** What a command showed: notes, and the page if it opened one. */
 const allNotes = (m: ChatModel, id = m.current!) => [...(m.notices.get(id) ?? []).map((n) => n.text), ...(m.page ? [pageText(m)] : [])].join("\n");
 
@@ -1686,4 +1686,56 @@ test("/export turned off on the server: not in the help or the suggestions, and 
   assert.deepEqual(calls, []);
   await (await listed(false, true)).m.submit("/export undo");
   assert.deepEqual(calls, ["stop"]);
+});
+
+test("/connectors setup: the steps on a page, which comes back after each command and says when it works", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const set: Record<string, string> = {};
+  let problem: string | null = null;
+  const channel = () => ({
+    id: 1,
+    label: "#general",
+    connector: "email",
+    problem,
+    guide: set.provider ? "## 1. Do this\n```\n/connectors set #general password\n```" : "",
+    settings: [
+      { name: "provider", about: "where it is", required: true, choices: ["gmail", "imap"], set: !!set.provider, value: set.provider },
+      { name: "password", about: "its password", required: true, secret: true, set: !!set.password, ...(set.provider ? {} : { off: true }) },
+    ],
+  });
+  const api = {
+    history: async () => ({ messages: [], more: false }),
+    channels: async () => ({ channels: [] }),
+    commands: async () => ({ plugins: [] }),
+    connectorAt: async () => ({ channel: channel() }),
+    setConnector: async (_: number, v: Record<string, string>) => (Object.assign(set, v), { channel: channel() }),
+  } as unknown as Api;
+  const m = new ChatModel({ api, send: () => true, notify: () => {}, localFiles: true, clipboard: false });
+  m.handleServer(helloAs(true));
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
+  await settle();
+  await m.submit("/connectors setup");
+  assert.match(pageText(m), /Set up email in #general[\s\S]*Choose the provider[\s\S]*\/connectors set #general provider gmail\n\/connectors set #general provider imap/);
+  await m.submit("/connectors set provider gmail");
+  assert.match(pageText(m), /✓ provider: gmail\n\*\*missing:\*\* password[\s\S]*1\. Do this/);
+  assert.equal(m.page!.state, "missing: password");
+  await m.submit("/connectors set password");
+  assert.ok(m.asking && !m.page);
+  await m.submit("hunter2");
+  assert.match(m.page!.state!, /^ready/);
+  assert.ok(!pageText(m).includes("hunter2"));
+  problem = "it refused the password";
+  t.mock.timers.tick(3000);
+  await settle();
+  assert.equal(m.page!.state, "✗ it refused the password");
+  // Closed, or something else sent: it stays away
+  m.closePage();
+  t.mock.timers.tick(9000);
+  await settle();
+  assert.equal(m.page, null);
+  await m.submit("/connectors set password");
+  await m.submit("again");
+  assert.equal(m.page, null);
 });

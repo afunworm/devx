@@ -527,6 +527,8 @@ export interface ConnectorChannel {
   /** Its command for messages without a command, and whether that's on here (/channels set replies direct). Missing: it has none. */
   plain?: { command: string; on: boolean };
   /** `value`: not for secrets. */
+  /** How to set it up, as Markdown. Empty: it has guides, but first needs a setting that says which. Missing: it has none. */
+  guide?: string;
   settings: (ConnectorSetting & { /** Not used, because of another setting's value. */ off?: boolean; set: boolean; value?: string })[];
 }
 

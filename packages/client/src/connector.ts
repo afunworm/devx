@@ -24,6 +24,14 @@ export interface Setting {
   when?: Record<string, string[]>;
 }
 
+/** How to set it up, step by step: /connectors setup shows it. See "Guides" in the docs. */
+export interface Guide {
+  /** Markdown. {channel} and {name-of-a-setting} are filled in. */
+  text: string;
+  /** As for a setting. */
+  when?: Record<string, string[]>;
+}
+
 /** Someone outside. */
 export interface Person {
   name: string;
@@ -65,6 +73,10 @@ export interface MessageInput {
   how?: "in" | "out" | "note";
   /** Shown above the text, with the sender's address, like an email's subject. `at`: when it was written. Ignored by servers from before 2.16. */
   details?: { title?: string; to?: string; cc?: string; at?: Date | string };
+  /** How many files come right after it, with `of`. The channel's line for a new thread then says so. */
+  files?: number;
+  /** The ref of a message it belongs to, so it isn't announced in the channel by itself. */
+  of?: string;
 }
 
 export interface FileInput {
@@ -75,6 +87,8 @@ export interface FileInput {
   /** The ref of a thread that exists already. */
   thread?: string;
   how?: "in" | "out" | "note";
+  /** The ref of the message it was attached to. Then only that message is announced in the channel. */
+  of?: string;
 }
 
 /** Who used a command. */
@@ -146,6 +160,7 @@ type Stop = () => unknown;
 export interface ConnectorOptions<State = unknown> {
   about: string;
   settings?: Setting[];
+  guides?: Guide[];
   commands?: Record<string, Command<State>>;
   /**
    * Called for every channel that has all it needs, also after its settings changed. Start watching the mailbox, and return what
@@ -254,8 +269,8 @@ export class Channel<State = unknown> {
     const long = text.length > MAX_BODY;
     const note = "\n… (too long for a message: all of it is in message.txt)";
     const first = long ? splitText(text, MAX_BODY - note.length)[0]! + note : text;
-    const { ref: thread = null } = await this.connector.call<{ ref?: string | null }>("POST", "/messages", { channel: this.id, ref: m.ref, from: m.from, text: first, ...(m.how ? { how: m.how } : {}), ...(m.thread ? { thread: m.thread } : {}), ...(m.details ? { details: m.details } : {}), ...(m.answers?.length ? { answers: m.answers.slice(0, 100) } : {}) });
-    if (long && (thread || !m.thread)) await this.file({ ref: `${m.ref}#text`, from: m.from, name: "message.txt", content: Buffer.from(text), ...(m.how ? { how: m.how } : {}), ...(thread ? { thread } : {}) });
+    const { ref: thread = null } = await this.connector.call<{ ref?: string | null }>("POST", "/messages", { channel: this.id, ref: m.ref, from: m.from, text: first, ...(m.files ? { files: m.files } : {}), ...(m.of ? { of: m.of } : {}), ...(m.how ? { how: m.how } : {}), ...(m.thread ? { thread: m.thread } : {}), ...(m.details ? { details: m.details } : {}), ...(m.answers?.length ? { answers: m.answers.slice(0, 100) } : {}) });
+    if (long && (thread || !m.thread)) await this.file({ ref: `${m.ref}#text`, of: m.of ?? m.ref, from: m.from, name: "message.txt", content: Buffer.from(text), ...(m.how ? { how: m.how } : {}), ...(thread ? { thread } : {}) });
     return thread;
   }
 
@@ -273,6 +288,7 @@ export class Channel<State = unknown> {
     if (f.from.address) q.set("address", f.from.address.slice(0, 300));
     if (f.thread) q.set("thread", f.thread);
     if (f.how) q.set("how", f.how);
+    if (f.of) q.set("of", f.of);
     await this.connector.call("POST", `/files?${q}`, f.content);
   }
 
@@ -320,6 +336,7 @@ export class Connector<State = unknown> {
       v: 1,
       about: this.opts.about,
       settings: this.opts.settings ?? [],
+      ...(this.opts.guides ? { guides: this.opts.guides } : {}),
       commands: Object.entries(this.commands).map(([name, { run: _, retry: __, ...c }]) => ({ name, ...c })),
       ...(this.opts.typing ? { typing: true } : {}), // older servers ignore what they don't know
     });
