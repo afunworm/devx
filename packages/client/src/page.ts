@@ -19,8 +19,12 @@ export interface Formatted {
   formatted: string;
 }
 
+export type HelpRow = string | [string, string];
+
 export interface PageText {
   text: string;
+  /** The same as two columns, for /help. A text alone is a heading; names that start with a space belong to the one above. */
+  rows?: HelpRow[];
   /** It's from a plugin, and also a note in the conversation. */
   answer?: boolean;
   /** Addresses in it that are links, besides http(s). */
@@ -34,6 +38,30 @@ export interface PageRow {
 
 /** Section titles of our own lists, like ADMIN in /help, or IN #support in /connectors info. */
 export const isHeading = (line: string): boolean => /^([A-Z][A-Z ,]+(, like .*)?|IN [#◆].*)$/.test(line);
+
+/** Whether there's a gap above this row: before each heading, and around a command with its actions. */
+export function gapBefore(rows: readonly HelpRow[], i: number): boolean {
+  const [before, now, after] = [rows[i - 1], rows[i], rows[i + 1]];
+  if (before === undefined || typeof now === "string") return i > 0;
+  const part = (r: HelpRow | undefined) => Array.isArray(r) && r[0].startsWith(" ");
+  return typeof before !== "string" && !part(now) && (part(before) || part(after));
+}
+
+/** /help: names, and next to them what they do. A long one has its text below, so that the columns stay. */
+export function helpRows(rows: readonly HelpRow[], width: number): PageRow[] {
+  const left = Math.min(Math.max(0, ...rows.map((r) => (typeof r === "string" ? 0 : displayWidth(r[0])))), 26, Math.floor(width * 0.35));
+  const room = Math.max(8, width - left - 4);
+  return rows.flatMap((r, i): PageRow[] => {
+    const gap: PageRow[] = gapBefore(rows, i) ? [{ parts: [] }] : [];
+    if (typeof r === "string") return [...gap, { parts: [{ text: r }], heading: true }];
+    const [name, about] = r;
+    const lines = textRows({ text: about, answer: true }, room).map((x) => x.parts.map((p) => p.text).join("").trim());
+    const first = { text: `  ${name}` };
+    const under = " ".repeat(left + 4);
+    if (displayWidth(name) > left) return [...gap, { parts: [first] }, ...lines.map((text) => ({ parts: [{ text: under + text, dim: true }] }))];
+    return [...gap, ...lines.map((text, n) => ({ parts: n ? [{ text: under + text, dim: true }] : [{ text: `${first.text}${" ".repeat(left - displayWidth(name) + 2)}` }, { text, dim: true }] }))];
+  });
+}
 
 /** Text as rows that fit. Columns stay, and every piece of a link that's cut opens all of it. */
 export function textRows({ text, answer, links }: PageText, width: number): PageRow[] {

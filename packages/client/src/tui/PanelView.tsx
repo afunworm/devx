@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Box, Text, useInput, usePaste } from "ink";
 import { cutTo as cut, displayWidth, lastRows } from "../format.js";
 import { isSwitch, shownValue, type Field, type Panel, type PanelRow } from "../panel.js";
+import { headingColor } from "../themes.js";
 import { LineInput } from "./LineInput.js";
 import { Dim, useTheme } from "./theme.js";
 
@@ -47,7 +48,7 @@ export function PanelView({ panel, width, height, active, onFilling, taken, onLe
   const type = (text: string) => {
     const on = panel.current;
     const clean = text.replace(/[\x00-\x1f]/g, "").trimStart();
-    if (taken() || on?.kind !== "field" || on.field.choices || !clean || (clean.startsWith("/") && !on.field.secret)) return;
+    if (taken() || on?.kind !== "field" || on.field.choices || !clean || (clean.startsWith("/") && !on.field.secret && !on.field.command)) return;
     if (on.field.locked || panel.saving) return;
     onFilling(true);
     setEdit((e) => ({ field: on.field, text: (e?.text ?? "") + clean })); // the next key can come before this is on screen
@@ -94,7 +95,7 @@ export function PanelView({ panel, width, height, active, onFilling, taken, onLe
 
   // ------------------------------------------------------------------ layout
   const rows = panel.rows();
-  const nameOf = (r: PanelRow) => ("field" in r ? r.field.name : "link" in r ? r.link.name : "");
+  const nameOf = (r: PanelRow) => ("field" in r ? (r.field.label ?? r.field.name) : "link" in r ? r.link.name : "");
   const nameW = Math.min(Math.max(8, ...rows.map((r) => displayWidth(nameOf(r)))), Math.floor(width / 2));
   const valueW = Math.max(8, width - nameW - 5);
   const isOn = (r: PanelRow) => (current?.kind === "field" && "field" in r && r.field === current.field) || (current?.kind === "link" && "link" in r && r.link === current.link);
@@ -137,7 +138,7 @@ export function PanelView({ panel, width, height, active, onFilling, taken, onLe
           );
         if ("heading" in r)
           return (
-            <Text key={`h${r.heading}`} bold color={theme.accent} wrap="truncate">
+            <Text key={`h${r.heading}`} bold color={headingColor(theme)} wrap="truncate">
               {r.heading}
             </Text>
           );

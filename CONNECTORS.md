@@ -107,7 +107,7 @@ What the library does for you:
 - A command's `run` gets `{ channel, thread, text, user, file, again }`. Throw an `Error` if it didn't work: its message is shown to the person, so make it one they can use, without secrets in it.
 - `typing({ channel, thread, user, on })` and `channel.typing(threadRef, name, on)`: who's typing, both ways. See "Live chat".
 - `opened({ channel, thread, user })`: someone here read what came in, so you can mark it as read at your side. Once for each person, until something new comes in (/dev/x 1.4 or newer; older servers never call it).
-- `connector.features`: what this chat server can do, like `["plain", "typing", "details", "opened"]`. Empty on servers older than 2.14.
+- `connector.features`: what this chat server can do, like `["plain", "typing", "details", "opened", "keys"]`. Empty on servers older than 2.14.
 - `archived({ channel, thread, archived, user })`: someone archived a thread, or reopened it by writing in it. Return `{ note: "…" }` to say something in the thread. If it throws, that person is told why (both from 2.16 on).
 
 `examples/form-connector.mjs` in the package is a larger one: a contact form with `/reply`, `/assign` and `/pin`.
@@ -147,6 +147,7 @@ Up to 30. They're only suggested, and only work, in your channels. Two connector
 - `hint`: what it does, up to 60 characters. `example`: an example of the text it takes; leave it out if it takes none. `optional: true`: it also works without the text. If the example starts with `@`, people are suggested.
 - `sends: true`: the text leaves the chat. While someone types it, the chat shows who gets it.
 - `confirm: true`: the chat asks first. For what can't be undone.
+- `key` (1.7 or newer, in `connector.features` as `"keys"`): a function key to suggest for it, `"F4"` to `"F10"` or `"F12"`, each only once. Only for a command or two that people use all day. It works in your channels, people's own keys come first (`/keys configure`), and a command with `sends` or one that needs text is only typed into the input. The chat itself has F4 for `/next` and F8 for `/archive next` there; yours would replace them. Older servers ignore it.
 - `file: true` (with `sends`): it sends the last file that person uploaded in the thread. You get `file` with its name and content.
 - `plain: true`: replies can be direct: what people type without a command goes out as this one. See "Live chat".
 - `retry: true` (library only): see "Never twice".
@@ -246,7 +247,7 @@ The answer has your channels. `GET /api/connector` gives the same again:
 
 ```
 {"v": 1, "name": "email", "leftOut": [], "maxText": 4000, "maxFileBytes": 52428800,
- "features": ["plain", "typing", "details", "opened"],
+ "features": ["plain", "typing", "details", "opened", "keys"],
  "channels": [{"id": 7, "type": "channel", "name": "support", "ready": true, "state": null,
                "settings": {"host": "mail.acme.com", "password": "…"}}]}
 ```

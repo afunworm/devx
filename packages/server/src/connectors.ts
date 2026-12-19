@@ -2,6 +2,7 @@
 // A connector calls us, never the other way around, and gets only the commands meant for it: never what people write here.
 // Each channel belongs to one connector at most; one connector can have many channels, each with its own settings.
 import type http from "node:http";
+import { connectorKeys } from "@devx/protocol";
 import { formatBytes, MAX_BODY, MAX_GROUP_NAME, normalizeUsername, type ConnectorAnswer, type ConnectorChannel, type ConnectorCommand, type ConnectorInfo, type ConnectorSetting, type Message, type User, repliesText } from "@devx/protocol";
 import { BUILT_IN } from "devx/commands";
 import { newConnectorToken } from "./auth.js";
@@ -28,7 +29,7 @@ const TYPING_END_MS = 6_000;
 /** Older than that, nobody needs to know it anymore. */
 const TYPING_OLD_MS = 10_000;
 /** What this server can do, for connectors that also have to work with older ones. */
-const FEATURES = ["plain", "typing", "details", "opened"];
+const FEATURES = ["plain", "typing", "details", "opened", "keys"];
 const MAX_SETTINGS = 30;
 const MAX_COMMANDS = 30;
 const MAX_STATE = 32 * 1024;
@@ -152,6 +153,7 @@ export function parseDescribe(body: unknown): Described {
     if (c.plain === true && (c.where !== "thread" || c.sends !== true || typeof c.example !== "string" || !c.example.trim())) bad(`${at}.plain needs "where": "thread", "sends": true and an "example" of its text`);
     // With these, every message would take a file with it, or ask first.
     if (c.plain === true && (c.file || c.confirm)) bad(`${at}.plain can't have "${c.file ? "file" : "confirm"}"`);
+    if (c.key !== undefined && !(connectorKeys as readonly unknown[]).includes(c.key)) bad(`${at}.key must be one of ${connectorKeys.join(", ")}`);
     return {
       name: c.name as string,
       hint: text(c.hint, `${at}.hint`, 60),
@@ -162,6 +164,7 @@ export function parseDescribe(body: unknown): Described {
       ...flag(c.confirm, at, "confirm"),
       ...flag(c.file, at, "file"),
       ...flag(c.plain, at, "plain"),
+      ...(c.key ? { key: c.key as string } : {}),
     };
   });
   const guides = list(body.guides, "guides", MAX_GUIDES).map((g, i) => {
@@ -173,6 +176,7 @@ export function parseDescribe(body: unknown): Described {
   once(settings.map((s) => s.name), "settings");
   for (const s of settings) for (const name of Object.keys(s.when ?? {})) if (name === s.name || !settings.some((o) => o.name === name && !o.when)) bad(`${s.name}.when: ${cleanLine(name, 40)} must be another setting, that's always used`);
   once(commands.map((c) => c.name), "commands");
+  once(commands.flatMap((c) => c.key ?? []), "commands");
   if (commands.filter((c) => c.plain).length > 1) bad("Only one command can have plain: true");
   return {
     about: text(body.about, "about", 120),

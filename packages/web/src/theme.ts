@@ -1,3 +1,4 @@
+import { headingColor } from "devx/web";
 // The terminal's themes as CSS variables. A page also needs a background, which the terminal keeps its own.
 import { DEFAULT_THEME, isLight, THEMES, type Theme } from "devx/web";
 
@@ -16,7 +17,7 @@ export function applyTheme(t: Theme): void {
   const light = isLight(bg);
   const root = document.documentElement;
   root.style.colorScheme = light ? "light" : "dark";
-  const colors = { bg, text: t.text ?? (light ? "#111111" : "#dddddd"), dim: t.dim ?? "#666666", border: t.border, title: t.title, accent: t.accent, link: t.link, channel: t.channel, group: t.group, unread: t.unread, mention: t.mention, ok: t.ok, warn: t.warn, error: t.error, highlight: t.highlight.startsWith("#") ? t.highlight : "#ffe600", match: t.match.startsWith("#") ? t.match : "#7fe9ff" };
+  const colors = { bg, text: t.text ?? (light ? "#111111" : "#dddddd"), dim: t.dim ?? "#666666", border: t.border, title: t.title, heading: headingColor(t) ?? t.title, accent: t.accent, link: t.link, channel: t.channel, group: t.group, unread: t.unread, mention: t.mention, ok: t.ok, warn: t.warn, error: t.error, highlight: t.highlight.startsWith("#") ? t.highlight : "#ffe600", match: t.match.startsWith("#") ? t.match : "#7fe9ff" };
   for (const [k, v] of Object.entries(colors)) root.style.setProperty(`--${k}`, hex(v));
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", bg);
   try {

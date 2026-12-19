@@ -137,7 +137,7 @@ export const THINGS: Record<string, Thing> = {
     runs: ["theme"],
     actions: [
       { name: "create", example: "sunset amber", hint: "your own, from that one", runs: ["themes", "create"] },
-      { name: "set", example: "sunset title=#ff8800", hint: "change its colors", from: "themes", runs: ["themes", "set"] },
+      { name: "set", example: "sunset title=#ff8800", optional: true, hint: "change its colors", from: "themes", runs: ["themes", "set"] },
       { name: "colors", example: "sunset", optional: true, hint: "show its colors", from: "themes", runs: ["themes", "colors"] },
       { name: "delete", example: "sunset", hint: "delete it", from: "themes", runs: ["themes", "delete"] },
     ],
@@ -151,6 +151,11 @@ export const THINGS: Record<string, Thing> = {
       { name: "unset", example: "upload-limit", hint: "back to the default", admin: true, from: "serversettings", runs: ["setting", "unset"] },
     ],
   },
+  keys: {
+    about: "F1 to F12: what yours do",
+    runs: ["key", "list"],
+    actions: [{ name: "configure", example: "F9", optional: true, hint: "a command on each key", runs: ["key", "configure"] }],
+  },
   // Only in the terminal client: the web app and SSH belong to one server.
   servers: {
     about: "your servers",
@@ -159,6 +164,7 @@ export const THINGS: Record<string, Thing> = {
       { name: "info", example: "host", optional: true, hint: "all about it, or this one", from: "servers", runs: ["thinginfo", "server"] },
       { name: "add", example: "address", optional: true, hint: "sign in to another one", runs: ["server", "add"] },
       { name: "open", example: "host", hint: "go to it (F2: the next one)", from: "servers", runs: ["server", "open"] },
+      { name: "configure", hint: "what you call each one", runs: ["server", "configure"] },
       { name: "rename", example: "host work", hint: "what you call it", from: "servers", runs: ["server", "rename"] },
       { name: "login", example: "host", optional: true, hint: "sign in there again", from: "servers", runs: ["server", "login"] },
       { name: "sync", example: "host", optional: true, hint: "keep the list there", from: "servers", runs: ["server", "sync"] },
@@ -174,7 +180,7 @@ export const THINGS: Record<string, Thing> = {
 export const BUILT_IN: ReadonlySet<string> = new Set([
   ...Object.keys(THINGS),
   ...Object.keys(THINGS).map((t) => t.slice(0, -1)),
-  ...("q quit exit help ssh export changelog clear dm msg theme themes create join j open next openthread clearchannel thinginfo archive new invite add edit delete del set leave part rename topic mute unmute notify " +
+  ...("q quit exit help ssh export changelog clear dm msg theme themes create join j open next openthread clearchannel thinginfo archive new invite add edit delete del set leave part rename topic key mute unmute notify " +
     "who members people online gif giphy upload up paste view img search find s logout post more team yes").split(" "),
 ]);
 
@@ -229,7 +235,7 @@ export function resolve(line: Line, admin: boolean): Line | { answer: string; er
   const tail = line.rest.slice(first.length).trim();
   // One thing or several, people type both. "/thread name", "/group name", "/user" and "/bot" meant something before.
   const plural = `${cmd}s`;
-  if (isThing(plural) && (cmd === "channel" || cmd === "server" || cmd === "plugin" || cmd === "setting" || cmd === "connector" || (first === "create" && tail) || (first === "info" && (cmd === "user" || cmd === "bot" || ((cmd === "group" || cmd === "thread") && !tail))) || (cmd === "group" && first === "set" && /^((bots|replies)\b|$)/i.test(tail)) || (cmd === "thread" && ((first === "open" && tail) || (first === "archive" && /^(next)?$/i.test(tail)))) || (cmd === "theme" && THINGS.themes!.actions.some((a) => a.name === first)))) cmd = plural;
+  if (isThing(plural) && (cmd === "channel" || cmd === "server" || cmd === "plugin" || cmd === "setting" || cmd === "key" || cmd === "connector" || (first === "create" && tail) || (first === "info" && (cmd === "user" || cmd === "bot" || ((cmd === "group" || cmd === "thread") && !tail))) || (cmd === "group" && first === "set" && /^((bots|replies)\b|$)/i.test(tail)) || (cmd === "thread" && ((first === "open" && tail) || (first === "archive" && /^(next)?$/i.test(tail)))) || (cmd === "theme" && THINGS.themes!.actions.some((a) => a.name === first)))) cmd = plural;
   if (!isThing(cmd)) return line;
 
   const to = ([c, word]: [string, string?], rest: string): Line => {
@@ -242,7 +248,10 @@ export function resolve(line: Line, admin: boolean): Line | { answer: string; er
   if (first === "yes" && cmd === "servers") return to(["server", "yes"], "");
   if (first === "yes" && (cmd === "users" || cmd === "bots" || cmd === "plugins" || cmd === "settings" || cmd === "connectors")) return to([cmd.slice(0, -1), "yes"], "");
   if (first === "yes" && (cmd === "channels" || cmd === "groups")) return to(["set", "yes"], "");
-  const action = THINGS[cmd]!.actions.find((a) => a.name === first) ?? (first === "add" ? THINGS[cmd]!.actions.find((a) => a.name === "create") : undefined);
+  // "configure" opens the settings everywhere, whatever the command for it is called
+  if (first === "configure" && cmd === "settings") return to(THINGS[cmd]!.runs, "");
+  const also = first === "configure" ? "set" : first === "set" && cmd === "keys" ? "configure" : first;
+  const action = THINGS[cmd]!.actions.find((a) => a.name === first) ?? THINGS[cmd]!.actions.find((a) => a.name === also) ?? (first === "add" ? THINGS[cmd]!.actions.find((a) => a.name === "create") : undefined);
   if (!action && cmd === "themes") return { ...line, cmd: "theme" }; // "/themes amber" switches too
   if (!action) return { answer: `/${cmd} can't “${first}”. It can:\n${usage(cmd, admin)}`, error: true };
   if (action.admin && !admin) return { answer: `Only admins can do that. You can use:\n${usage(cmd, admin)}`, error: true };

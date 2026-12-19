@@ -2,6 +2,7 @@
 // It describes itself to the chat, opens every channel it's given (each with its own settings), keeps trying while the chat
 // can't be reached, and makes sure that a command is never carried out twice. CONNECTORS.md has the contract behind it.
 import { setTimeout as sleep } from "node:timers/promises";
+import type { KeyName } from "@devx/protocol";
 import { MAX_BODY } from "@devx/protocol";
 import { ApiError } from "./api.js";
 import { splitText } from "./bot.js";
@@ -155,6 +156,8 @@ export interface Command<State = unknown> {
    * had typed it, so there's nothing else to do. Only one command, with where: "thread", sends and an example.
    */
   plain?: boolean;
+  /** A function key to suggest for it: F4 to F10 or F12. People's own keys come first. One with `sends` is only typed into the input. */
+  key?: Exclude<KeyName, "F1">;
   /** Throw an Error to say it didn't work: its message is shown to who used it. */
   run(r: Run<State>): RunResult | string | void | Promise<RunResult | string | void>;
 }

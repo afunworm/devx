@@ -34,6 +34,20 @@ export const UserSchema = z.object({
 });
 export type User = z.infer<typeof UserSchema>;
 
+// -------------------------------------------------------------------- keys
+
+/** Function keys that can have a command (/keys). F2 and F3 are for servers, terminals take F11 for themselves. */
+export const keyNames = ["F1", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F12"] as const;
+export type KeyName = (typeof keyNames)[number];
+/** Those a connector can suggest: F1 is help for everyone, until they change it. */
+export const connectorKeys = keyNames.filter((k) => k !== "F1");
+/** What a key can do: a command, or "off". Never a message: that would be sent with one key. */
+export const KEY_COMMAND = /^(off|\/(?!\/)\S[^\n]{0,198})$/;
+const KeySetSchema = z.record(z.string(), z.string());
+/** Someone's own keys: "all" for everywhere, or a conversation's id for only there. */
+const KeyMapSchema = z.record(z.string(), KeySetSchema);
+export type KeyMap = z.infer<typeof KeyMapSchema>;
+
 /** A command of a connector, for its channel and the threads in it. */
 export const ConnectorCommandSchema = z.object({
   name: z.string(),
@@ -52,6 +66,8 @@ export const ConnectorCommandSchema = z.object({
   file: z.boolean().optional(),
   /** Messages without a command can go out as this one, where replies are direct. */
   plain: z.boolean().optional(),
+  /** The function key it suggests, like "F6". People's own keys come first. */
+  key: z.string().optional(),
 });
 export type ConnectorCommand = z.infer<typeof ConnectorCommandSchema>;
 
@@ -236,6 +252,8 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   }),
   /** Remember my color theme (the names are up to the client). */
   z.object({ type: z.literal("theme"), theme: z.string().regex(/^[a-z0-9-]{1,32}$/) }),
+  /** Changes some of my keys, everywhere (no `conversationId`) or only in that conversation. null: not set anymore. */
+  z.object({ type: z.literal("keys"), conversationId: cid.optional(), keys: z.record(z.enum(keyNames), z.string().regex(KEY_COMMAND).nullable().optional()) }),
   z.object({ type: z.literal("ping") }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -294,6 +312,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     theme: z.string().nullish(),
     /** Themes made on this server. */
     themes: z.array(SavedThemeSchema).optional(),
+    /** Your keys. Missing: a server from before 1.7. */
+    keys: KeyMapSchema.optional(),
     /** The server's version: the client it serves has the same one, so a different client can offer an update. */
     version: z.string().optional(),
     /** False: /export is turned off here (ALLOW_EXPORT), so don't show it. */
@@ -317,6 +337,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("progress"), conversationId: cid, username: z.string(), text: z.string(), writing: z.boolean().optional() }),
   z.object({ type: z.literal("error"), message: z.string(), ref: z.string().optional() }),
   z.object({ type: z.literal("theme"), theme: z.string() }),
+  /** Your keys, when they changed. Clients from before 1.7 ignore it. */
+  z.object({ type: z.literal("keys"), keys: KeyMapSchema }),
   /** The themes made on this server, when they changed. Clients from before 2.11 ignore it. */
   z.object({ type: z.literal("themes"), themes: z.array(SavedThemeSchema) }),
   /** Something about your account you should know, e.g. a new SSH key. */

@@ -9,6 +9,7 @@
 // With several servers, the sidebar has all of them, or the open one (F3), and the input says where you are.
 import React, { useEffect, useReducer, useRef, useState } from "react";
 import { Box, Text, useApp, useInput, useStdin, useStdout, useWindowSize } from "ink";
+import type { KeyName } from "@devx/protocol";
 import type { FileInfo, GifHit } from "@devx/protocol";
 import type { Hub, Session } from "../hub.js";
 import type { ResolvedImageMode } from "../images.js";
@@ -36,6 +37,11 @@ const AWAY_AFTER_MS = 5 * 60_000;
 /** F2 and F3, as different terminals send them. Ink knows them, but doesn't tell. */
 const F2 = new Set(["\x1bOQ", "\x1b[12~", "\x1b[[B", "\x1b[Q"]);
 const F3 = new Set(["\x1bOR", "\x1b[13~", "\x1b[[C", "\x1b[R"]);
+
+/** The ones that can have a command. */
+const KEYS = new Map(
+  ([["F1", "OP", "[11~", "[[A", "[P"], ["F4", "OS", "[14~", "[[D", "[S"], ["F5", "[15~", "[[E"], ["F6", "[17~"], ["F7", "[18~"], ["F8", "[19~"], ["F9", "[20~"], ["F10", "[21~"], ["F12", "[24~"]] as [KeyName, ...string[]][]).flatMap(([key, ...all]) => all.map((x): [string, KeyName] => [`\x1b${x}`, key])),
+);
 
 export function App({ hub, imageMode }: { hub: Hub; imageMode: ResolvedImageMode }) {
   const { exit } = useApp();
@@ -200,7 +206,8 @@ interface ChatProps {
 /** One server's conversation. The frame around it has the others. */
 function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatProps) {
   const { suspendTerminal } = useApp();
-  const stdin = useStdin().stdin as NodeJS.ReadStream;
+  const { stdin: input0, internal_eventEmitter: rawKeys } = useStdin() as unknown as { stdin: NodeJS.ReadStream; internal_eventEmitter: NodeJS.EventEmitter };
+  const stdin = input0;
   const { stdout } = useStdout();
   const theme = useTheme();
   const { columns, rows, width, showSidebar, mainW, bodyH } = useLayout();
@@ -228,6 +235,21 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
   const inField = !!panel && filling;
   const page = switcher || panel ? null : model.page;
   const lastItem = useRef<{ id: number | null; key?: string }>({ id: null });
+
+  // Function keys with a command
+  useEffect(() => {
+    const onKey = (data: unknown) => {
+      const key = KEYS.get(String(data));
+      if (!key || switcher || choosing || results) return;
+      if (model.panel) return void (!fills.current && model.panel.press(key));
+      model.pressKey(key, session.draft, (command) => {
+        setScroll(0);
+        void model.submit(command);
+      });
+    };
+    rawKeys.on("input", onKey);
+    return () => void rawKeys.off("input", onKey);
+  });
 
   // What the model asks of the screen.
   useEffect(() => {
@@ -483,7 +505,7 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
             value={input}
             history={session.sent}
             active={!switcher && !results && !inField && choosing === null}
-            only={panel ? (text) => !fills.current && text.startsWith("/") && !(panel.current?.kind === "field" && panel.current.field.secret) : undefined}
+            only={panel ? (text) => !fills.current && text.startsWith("/") && !(panel.current?.kind === "field" && (panel.current.field.secret || panel.current.field.command)) : undefined}
             escTaken={!!page}
             toEnd={drafts}
             width={width - 6 - (where ? where.length + 1 : 0) - (page && here ? displayWidth(here) + 1 : 0) - displayWidth(outside)}
@@ -508,7 +530,7 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
             {" "}
             {st === "online" ? (hub.several ? "" : `${model.me}@${host}`) : st}
             {model.conn.detail && st !== "online" ? ` — ${model.conn.detail}` : ""}
-            <Hint>{`  ·  ${hub.several ? `F2 next server · F3 ${hub.all ? "one" : "all"} · ` : ""}Ctrl+K switch · Ctrl+P people · /help · Ctrl+C quit`}</Hint>
+            <Hint>{`  ·  ${panel ? "" : model.keyHints().map((k) => `${k.key} ${k.label} · `).join("")}${hub.several ? `F2 next server · F3 ${hub.all ? "one" : "all"} · ` : ""}Ctrl+K switch · Ctrl+P people · F1 help · Ctrl+C quit`}</Hint>
           </Dim>
         </>
       }

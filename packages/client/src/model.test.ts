@@ -7,7 +7,9 @@ import type { Api } from "./api.js";
 import { BUILT_IN } from "./commands.js";
 import { shownValue } from "./panel.js";
 import { ChatModel, helpLines } from "./model.js";
-import { THEMES } from "./themes.js";
+import { headingColor, THEMES } from "./themes.js";
+import { helpRows } from "./page.js";
+import { pressed } from "./keys.js";
 import type { SavedTheme, Theme } from "@devx/protocol";
 import { people, split } from "./people.js";
 import { displayWidth } from "./format.js";
@@ -179,6 +181,112 @@ test("info: which one is meant, on a page; an older server", async () => {
   assert.match(allNotes(m, 1), /too old for that: it needs \/dev\/x 1\.6/);
   await at(1, "/servers info");
   assert.match((m.page as { text: string }).text, /version +1\.0\.0 /);
+});
+
+test("keys: mine for here, mine everywhere, the connector's, the chat's; one key never sends anything outside", async () => {
+  const sent: object[] = [];
+  const ran: string[] = [];
+  const drafts: string[] = [];
+  const api = { history: async () => ({ messages: [], more: false }), commands: async () => ({ things: [] }) } as unknown as Api;
+  const m = new ChatModel({ api, send: (x) => (sent.push(x), true), notify: () => {}, localFiles: false, clipboard: false });
+  m.on("draft", (d) => drafts.push(d));
+  const commands = [
+    { name: "markread", where: "thread", hint: "", key: "F6" },
+    { name: "reply", where: "thread", sends: true, example: "Thanks", hint: "", key: "F7" },
+  ];
+  const hello = {
+    type: "hello" as const, protocol: 2, user: { id: 1, username: "bryan", isAdmin: false }, users: [],
+    conversations: [conv(1, { name: "general" }), conv(2, { name: "support", connector: { name: "mailer", commands } }), conv(3, { type: "group", name: "Order 5", parentId: 2, connector: { name: "mailer", linked: true } as never })],
+  };
+  m.handleServer({ ...hello, keys: {} });
+  const press = (id: number, key: string, draft = "") => {
+    m.open(id);
+    m.pressKey(key as never, draft, (c) => ran.push(c));
+    return [ran.splice(0), drafts.splice(0)].flat().join();
+  };
+  const hints = (id: number) => (m.open(id), m.keyHints().map((k) => `${k.key} ${k.label}`).join(", "));
+  assert.deepEqual([press(1, "F1"), press(1, "F4"), press(1, "F6")], ["/help", "", ""]);
+  assert.deepEqual([press(2, "F4"), press(3, "F6"), press(3, "F8")], ["/next", "/markread", "/archive next"]);
+  assert.deepEqual([hints(1), hints(2), hints(3)], ["", "F4 next", "F4 next, F6 markread, F7 reply, F8 archive next"]);
+  assert.deepEqual([press(3, "F7"), press(3, "F7", "On its way")], ["/reply ", "/reply On its way"]);
+  assert.equal(press(3, "F7", "/note x"), "");
+  assert.match(allNotes(m, 3), /There's a command in the input already/);
+
+  // In the panel
+  m.open(3);
+  await m.submit("/keys configure f9");
+  const panel = m.panel!;
+  const field = (name: string) => panel.spec.rows.flatMap((r) => ("field" in r && r.field.name === name ? [r.field] : []))[0]!;
+  assert.deepEqual([panel.current!.kind === "field" && panel.current!.field.name, field("all F1").fallback, field("2 F6").fallback], ["all F9", "/help", "/markread"]);
+  assert.ok(panel.press("F6") && panel.current!.kind === "field" && panel.current!.field.name === "2 F6");
+  panel.set(field("all F9"), "weather San Diego");
+  panel.set(field("all F1"), "/who");
+  panel.set(field("2 F6"), "OFF");
+  sent.length = 0;
+  await panel.save();
+  assert.deepEqual(sent, [{ type: "keys", keys: { F9: "/weather San Diego", F1: "/who" } }, { type: "keys", conversationId: 2, keys: { F6: "off" } }]);
+  assert.deepEqual([field("all F9").value, field("2 F6").value, panel.count], ["/weather San Diego", "off", 0]);
+  panel.set(field("all F5"), "//hello");
+  await panel.save();
+  assert.match(panel.note!.text, /isn't a command/);
+  panel.undo(field("all F5"));
+  m.leavePanel();
+  assert.deepEqual([press(3, "F6"), press(1, "F1"), press(1, "F9")], ["", "/who", ""]);
+  assert.match(allNotes(m, 1), /F9 is \/weather San Diego, which doesn't work here/);
+  await m.submit("/keys");
+  assert.match(pageText(m), /F1 +\/who +yours/);
+
+  // Changed on another device; and what only goes into the input
+  const at = { isAdmin: true, here: [], plugins: new Map([["dice", { about: "", list: true, actions: [{ name: "roll", example: "2d6", hint: "" }] }]]) } as unknown as Parameters<typeof pressed>[1];
+  m.handleServer({ type: "keys", keys: { all: { F1: "off" } } });
+  assert.equal(press(1, "F1"), "");
+  assert.deepEqual(["/users", "/channels create", "/gif", "/gif cats", "/plugins yes", "/delete -y 3", "/post", "/dice roll 2d6", "/dice roll", "/dice", "/nothing"].map((c) => pressed(c, at)), ["run", "type", "type", "run", "type", "type", "type", "run", "type", "run", null]);
+  // An older server has none to keep, but the usual ones work
+  m.handleServer(hello);
+  assert.equal(press(1, "F1"), "/help");
+  await m.submit("/keys configure");
+  assert.match(allNotes(m, 1), /too old for your own keys/);
+});
+
+test("panels: notifications of everything, a theme's colors, names of servers, who can use a plugin", async () => {
+  const calls: unknown[] = [];
+  let plugin: object = { name: "dice", url: "http://dice:8080/", enabled: true, commands: ["dice"], conflicts: [], access: [{ command: null, everyone: false, admins: true, users: ["mary"] }], links: ["vnc"] };
+  const api = {
+    history: async () => ({ messages: [], more: false }), commands: async () => ({ things: [] }), connectors: async () => ({ connectors: [] }),
+    adminPlugins: async () => ({ plugins: [plugin] }),
+    adminPlugin: async (...a: unknown[]) => (calls.push(a), {}), pluginAccess: async (...a: unknown[]) => (calls.push(a), {}), pluginLinks: async (...a: unknown[]) => (calls.push(a), {}),
+    saveTheme: async (name: string, theme: Theme) => (calls.push([name, theme.title, theme.text]), { themes: [{ name, by: "bryan", theme }] }),
+  } as unknown as Api;
+  const book = { list: () => [{ name: "work", host: "devx.internal" }, { name: "b.internal", host: "b.internal" }], rename: (a: string, b: string) => (calls.push(["rename", a, b]), "") };
+  const m = new ChatModel({ api, send: (x) => (calls.push(x), true), notify: () => {}, localFiles: false, clipboard: false, servers: book as never });
+  m.handleServer({ ...helloAs(true), themes: [{ name: "sunset", by: "bryan", theme: { ...THEMES.amber!, text: "#ffffff" } }] });
+  await tick();
+  const field = (name: string) => m.panel!.spec.rows.flatMap((r) => ("field" in r && r.field.name === name ? [r.field] : []))[0]!;
+  const change = async (line: string, changes: Record<string, string>) => {
+    await m.submit(line);
+    calls.length = 0;
+    for (const [k, v] of Object.entries(changes)) m.panel!.set(field(k), v);
+    await m.panel!.save();
+    return calls.splice(0);
+  };
+  assert.deepEqual(await change("/notify", { 2: "mute" }), [{ type: "notify", conversationId: 2, level: "mute" }]);
+  assert.deepEqual(await change("/themes set sunset", { title: "#ff8800", text: "" }), [["sunset", "#ff8800", undefined]]);
+  assert.deepEqual(await change("/themes configure sunset", { title: "orange" }), []);
+  assert.match(m.panel!.note!.text, /title: expected a color/);
+  m.panel!.undo(field("title"));
+  await m.submit("/themes set amber");
+  assert.match(field("title").locked!, /comes with/);
+  assert.deepEqual(await change("/servers configure", { "devx.internal": "", "b.internal": "home" }), [["rename", "work", "devx.internal"], ["rename", "b.internal", "home"]]);
+  assert.deepEqual(await change("/plugins access dice", { on: "no", links: "", "/dice": "@tom mary", access: "" }), [["dice", "off"], ["dice", []], ["/dice", ["@tom", "mary"]], ["dice", ["everyone"]]]);
+  assert.deepEqual([field("access").value, field("address").value], ["admins, @mary", "http://dice:8080/"]);
+});
+
+test("help: two columns, gaps between groups, and headings that aren't the color of commands", () => {
+  const rows: [string, string][] = [["/who", "members"], ["/channels", "list them"], ["  create #name", "new public channel"], ["/mute", "mute, or unmute this conversation for as long as you like"]];
+  const out = helpRows(["TALK", ...rows, "ADMIN", ["/a-very-long-command with much after it", "x"]], 76).map((r) => r.parts.map((p) => p.text).join(""));
+  const row = (name: string, about: string) => `  ${name.padEnd(28)}${about}`;
+  assert.deepEqual(out, ["TALK", row("/who", "members"), "", row("/channels", "list them"), row("  create #name", "new public channel"), "", row("/mute", "mute, or unmute this conversation for as long"), row("", "as you like"), "", "ADMIN", "  /a-very-long-command with much after it", row("", "x")]);
+  for (const [name, t] of Object.entries(THEMES)) assert.ok(headingColor(t) && headingColor(t) !== t.accent, name);
 });
 
 test("typing indicator expires", () => {
@@ -659,7 +767,7 @@ test("/servers: lists, goes to, adds and names; only where there can be several"
   for (const line of ["/servers open b.internal", "/server add chat.example.com", "/servers add", "/servers login", "/servers rename b.internal home", "/servers remove b.internal", "/servers open down"]) await m.submit(line);
   assert.deepEqual(did, ["open b.internal", "add chat.example.com", "add ", "login ", "rename b.internal home", "remove b.internal", "open down"]);
   assert.match(allNotes(m), /doesn't know the server down/);
-  assert.deepEqual(m.suggest("/servers ").items.map((i) => i.label), ["info", "add", "open", "rename", "login", "sync", "remove"]);
+  assert.deepEqual(m.suggest("/servers ").items.map((i) => i.label), ["info", "add", "open", "configure", "rename", "login", "sync", "remove"]);
   assert.deepEqual(m.suggest("/servers open ").items.map((i) => i.insert), ["b.internal", "c.internal"]);
   assert.deepEqual(m.suggest("/servers rename w").items.map((i) => i.insert), ["work "]);
   await m.submit("/theme amber"); // stays on this device
@@ -1084,7 +1192,7 @@ test("/settings: lists, changes, asks before deleting files, and hides keys", as
   await model.submit("/settings");
   const panel = () => model.panel!;
   const field = (name: string) => panel().spec.rows.flatMap((r) => ("field" in r && r.field.name === name ? [r.field] : []))[0]!;
-  assert.deepEqual(panel().rows().map((r) => ("heading" in r ? `# ${r.heading}` : "field" in r ? r.field.name : `> ${r.link.name}`)), ["# You", "theme", "# #c1", "notifications", "topic", "bots", "# For everyone", "> server", "> plugin weather"]);
+  assert.deepEqual(panel().rows().map((r) => ("heading" in r ? `# ${r.heading}` : "field" in r ? r.field.name : `> ${r.link.name}`)), ["# You", "theme", "> notifications", "# #c1", "notifications", "topic", "bots", "# For everyone", "> server", "> plugin weather"]);
   // Nothing is sent before it's saved, and leaving asks once
   panel().set(field("topic"), "all of it");
   panel().turn(field("notifications"));
@@ -1098,14 +1206,14 @@ test("/settings: lists, changes, asks before deleting files, and hides keys", as
   assert.deepEqual([panel().count, panel().note], [0, { text: "Saved.", bad: false }]);
   // Back goes to where it was opened from
   const links = () => panel().rows().flatMap((r) => ("link" in r ? [r.link] : []));
-  model.openLink(() => links()[0]!.open());
+  model.openLink(() => links()[1]!.open());
   await tick();
   assert.equal(panel().spec.title, "Settings of this server");
   assert.deepEqual([shownValue(field("upload-limit"), "", false), shownValue(field("giphy-key"), "", false)], ["50 MB (default)", "set (hidden)"]);
   model.leavePanel();
   await tick();
   assert.equal(panel().spec.title, "Settings");
-  model.openLink(() => links()[1]!.open());
+  model.openLink(() => links()[2]!.open());
   await tick();
   // A plugin's own: what doesn't say it isn't a secret is one
   assert.deepEqual([panel().spec.state, field("API_KEY").secret, field("CITY").secret, field("CITY").value], ["missing: API_KEY", true, undefined, "Oslo"]);

@@ -560,7 +560,7 @@ test("plain messages: checked in the description, off until an admin turns them 
 
   const s = await live();
   try {
-    assert.deepEqual(s.me.features, ["plain", "typing", "details", "opened"]);
+    assert.deepEqual(s.me.features, ["plain", "typing", "details", "opened", "keys"]);
     const info = async () => (await call(s.base, "GET", "/api/admin/connectors", undefined, s.admin)).body.connectors.find((c: any) => c.name === "helpdesk").channels[0].plain;
     assert.deepEqual(await info(), { command: "reply", on: false });
     // Off: nothing leaves, also if a client thinks it does
@@ -783,7 +783,7 @@ test("the library: a plain message runs its command, and typing goes both ways",
   });
   try {
     await c.start();
-    assert.deepEqual(c.features, ["plain", "typing", "details", "opened"]);
+    assert.deepEqual(c.features, ["plain", "typing", "details", "opened", "keys"]);
     await s.attach(s.support);
     await until("the channel", () => channel);
     await channel!.message({ ref: "m1", from: { name: "Jane" }, text: "Hello?", thread: { ref: "t1", title: "Jane", to: "Jane" } });

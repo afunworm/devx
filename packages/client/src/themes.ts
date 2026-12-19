@@ -292,6 +292,9 @@ export function changeTheme(base: Theme, words: string[]): Theme | string {
 /** A theme as the words that make it. */
 export const themeWords = (t: Theme): string[] => [`about=${t.about}`, ...COLORS.flatMap((c) => (t[c] ? [`${c}=${t[c]}`] : [])), `users=${t.users.join(",")}`];
 
+/** For headings: never the color of commands, which some themes also have for titles. */
+export const headingColor = (t: Theme): string | undefined => [t.title, t.unread, t.text].find((c) => c !== t.accent);
+
 /** Colors that are hard to read: on the theme's background or, without one, on a usual dark one. */
 export function hardToRead(t: Theme): string[] {
   const bg = t.background?.startsWith("#") ? t.background : "#0c0c0c";

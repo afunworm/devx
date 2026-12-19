@@ -3,6 +3,10 @@
 
 export interface Field {
   name: string;
+  /** Shown instead of the name, which has to be another one for each field. */
+  label?: string;
+  /** It takes a command, so a "/" typed on it is its own. */
+  command?: boolean;
   about: string;
   /** As it's saved. "": not set. Always "" for a secret. */
   value: string;
@@ -106,6 +110,15 @@ export class Panel {
   goTo(name: string): void {
     const at = this.stops().findIndex((s) => s.kind === "field" && s.field.name === name);
     if (at >= 0) this.at = at;
+  }
+
+  /** A function key was pressed: to its field, and from there to the next one for that key. False: there's none. */
+  press(key: string): boolean {
+    const at = this.stops().flatMap((s, i) => (s.kind === "field" && s.field.command && s.field.label === key ? [i] : []));
+    if (!at.length) return false;
+    this.at = at.find((i) => i > this.at) ?? at[0]!;
+    this.changed();
+    return true;
   }
 
   private touched(): void {

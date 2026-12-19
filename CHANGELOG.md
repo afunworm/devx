@@ -2,6 +2,16 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.7.0 (2026-12-19)
+
+- **Your own keys:** `/keys configure` puts any command on F1 and F4 to F12, like `/weather San Diego` on F9. Everywhere, or only in the open channel. They're kept with your account, so you have them on every computer, over SSH and in the web app.
+- **Keys that are there already:** F1 is help. In channels where email comes in, F4 opens the next unread one, F6 marks it as read, and F8 archives it and goes to the next. Change them, or turn them off with `off`. The line at the bottom shows them.
+- One key never sends anything to someone outside: such a command is only put in the input, for you to finish.
+- On a phone these are buttons above the input.
+- **More settings to fill in instead of typing commands:** notifications of every conversation (`/notify`), a theme's colors (`/themes set sunset`), what you call your servers (`/servers configure`), and for admins who can use a plugin, its address and its links (`/plugins set dice`). All of them are also in `/settings`.
+- **Help is easier to read:** two columns, space between the groups, and headings in another color than the commands.
+- `configure` works wherever `set` does, like `/channels configure`.
+
 ## 1.6.1 (2026-12-19)
 
 - **Settings and setup guides only take the place of the conversation**, like the other pages. The sidebar, the input and the line at the bottom stay.

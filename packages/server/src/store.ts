@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
+import type { KeyMap } from "@devx/protocol";
 import { type Line, type SavedServer, type BotMode, mentions, type BotInfo, type ChannelInfo, type ConnectorCommand, type Conversation, type Device, type FileInfo, type Message, type MessageKind, type NotifyLevel, type SavedTheme, type SearchHit, type SshKey, type Theme, type ThreadInfo, type User, schemeOf } from "@devx/protocol";
 import { newBotToken, newInviteCode, newToken, normalizeInvite, sha256 } from "./auth.js";
 import type { Manifest } from "./installed.js";
@@ -297,6 +298,8 @@ const MIGRATIONS: string[] = [
   UPDATE members SET passing = 1 WHERE EXISTS (SELECT 1 FROM connector_threads t WHERE t.conversation_id = members.conversation_id AND t.assignee_id IS NOT members.user_id)
     AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.conversation_id = members.conversation_id AND x.user_id = members.user_id);
   `,
+  // v20: each user's own function keys. JSON, see KeyMap
+  `ALTER TABLE users ADD COLUMN keys TEXT;`,
 ];
 
 /** A database with a higher one is from a newer server. */
@@ -778,6 +781,26 @@ export class Store {
 
   getTheme(userId: number): string | null {
     return (this.db.prepare("SELECT theme FROM users WHERE id = ?").get(userId) as { theme: string | null } | undefined)?.theme ?? null;
+  }
+
+  getKeys(userId: number): KeyMap {
+    const keys = this.db.prepare("SELECT keys FROM users WHERE id = ?").pluck().get(userId) as string | null | undefined;
+    return keys ? (JSON.parse(keys) as KeyMap) : {};
+  }
+  /** `scope`: "all", or a conversation's id. null: not set anymore. */
+  changeKeys(userId: number, scope: string, changes: Record<string, string | null | undefined>): KeyMap {
+    const keys = this.getKeys(userId);
+    const now = { ...keys[scope] };
+    for (const [key, command] of Object.entries(changes)) {
+      if (command) now[key] = command;
+      else if (command === null) delete now[key]; // undefined: not one of the changes
+    }
+    if (Object.keys(now).length) keys[scope] = now;
+    else delete keys[scope];
+    // What's gone, or left, takes its keys along
+    for (const id of Object.keys(keys)) if (id !== "all" && !this.isMember(Number(id), userId)) delete keys[id];
+    this.db.prepare("UPDATE users SET keys = ? WHERE id = ?").run(JSON.stringify(keys), userId);
+    return keys;
   }
 
   listThemes(): SavedTheme[] {

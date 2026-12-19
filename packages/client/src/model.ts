@@ -1,10 +1,12 @@
 // Chat state and commands, independent of the UI (the Ink app renders it; tests drive it directly).
 import { Panel, type PanelSpec } from "./panel.js";
-import { chatPanel, connectorPanel, connectorState, pluginPanel, rootPanel, serverPanel, type PanelHost } from "./panels.js";
+import { chatPanel, connectorPanel, connectorState, keysPanel, notifyPanel, pluginPanel, rootPanel, serverPanel, serversPanel, themePanel, type PanelHost } from "./panels.js";
+import { pressed } from "./keys.js";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { keyNames, type KeyMap, type KeyName } from "@devx/protocol";
 import type { DetailKind, DetailRow } from "@devx/protocol";
 import {
   schemeOf,
@@ -39,9 +41,10 @@ import {
 } from "@devx/protocol";
 import type { Api, ApiError } from "./api.js";
 import { withoutMarks } from "./markdown.js";
+import type { HelpRow } from "./page.js";
 import { textRows, type Page } from "./page.js";
 import type { ConnState } from "./connection.js";
-import { detailText, formatTime, mentions, VIEWABLE, shortName } from "./format.js";
+import { detailText, cutTo, formatTime, mentions, VIEWABLE, shortName } from "./format.js";
 import { resolve, pluginName, resolvePlugin, THINGS, usage } from "./commands.js";
 import { complete, type Suggestion } from "./complete.js";
 import { parseGiphy } from "./giphy.js";
@@ -158,6 +161,8 @@ const HELP_ROWS: (string | [string, string])[] = [
   ["Ctrl+P", "people: pick one to write"],
   ["F2", "next server"],
   ["F3", "all servers, or one"],
+  ["F1", "this help"],
+  ["F4 to F12", "yours: /keys configure"],
   ["Tab", "complete a /command or @name"],
   ["Alt+↓, Alt+↑", "next, previous (also Tab)"],
   ["Alt+1..9", "jump to number"],
@@ -180,7 +185,7 @@ const HELP_ROWS: (string | [string, string])[] = [
   ["/rename name", "rename it"],
   ["/topic text", "set the topic"],
   ["/mute", "mute, or unmute"],
-  ["/notify all", "or mentions, or mute"],
+  ["/notify", "for each one: all, mentions, mute"],
   "FILES",
   ["/upload path", "send a file"],
   ["/paste", "send clipboard image"],
@@ -205,15 +210,17 @@ const helpRows = (servers: boolean) => {
 };
 
 /** One short line per command, so it stays readable next to the sidebar on a small terminal. */
-export const helpLines = (admin: boolean, servers = true, plugins: (string | [string, string])[] = [], canExport = true): string[] => [...[...helpRows(servers), ...plugins, ...(admin ? ["ADMIN", ...adminRows(canExport)] : [])].map((r) => (typeof r === "string" ? r : `  ${r[0].padEnd(17)} ${r[1]}`))];
+export const helpLines = (admin: boolean, servers = true, plugins: (string | [string, string])[] = [], canExport = true): string[] => asLines(appHelp(admin, servers, plugins, canExport));
+const appHelp = (admin: boolean, servers: boolean, plugins: HelpRow[], canExport: boolean): HelpRow[] => [...helpRows(servers), ...plugins, ...(admin ? ["ADMIN", ...adminRows(canExport)] : [])];
+const asLines = (rows: HelpRow[]): string[] => rows.map((r) => (typeof r === "string" ? r : `  ${r[0].padEnd(17)} ${r[1]}`));
 
 const NOT_ON_THE_WEB = /^\/(quit|upload|paste|view)\b/;
-const webHelpLines = (admin: boolean, plugins: (string | [string, string])[], canExport: boolean): string[] => [
+const webHelp = (admin: boolean, plugins: HelpRow[], canExport: boolean): HelpRow[] => [
   ...helpRows(false).slice(helpRows(false).indexOf("TALK")).filter((r) => typeof r === "string" || !NOT_ON_THE_WEB.test(r[0])),
   ["/logout", "sign out of this device"] as [string, string],
   ...plugins,
   ...(admin ? ["ADMIN", ...adminRows(canExport)] : []),
-].map((r) => (typeof r === "string" ? r : `  ${r[0].padEnd(16)} ${r[1].replace(", like Esc", "")}`));
+].map((r): HelpRow => (typeof r === "string" ? r : [r[0], r[1].replace(", like Esc", "")]));
 
 /** "120 messages, 3 files and 1 thread" */
 function amount(n: { messages: number; files: number; threads: number }): string {
@@ -472,6 +479,79 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     return [...this.plugins.keys(), ...(this.connector?.commands ?? []).map((c) => c.name)];
   }
 
+  // ------------------------------------------------------------------- keys
+
+  /** My own ones. Null: the server is from before 1.7. */
+  myKeys: KeyMap | null = null;
+
+  /** What keys do here if I say nothing: help, going through what a connector brings, and what it suggests itself. */
+  private suggestedKeys(): Partial<Record<KeyName, { command: string; by: string }>> {
+    const help = { F1: { command: "/help", by: "/dev/x" } };
+    const k = this.connector;
+    if (!k) return help;
+    const own = k.commands.flatMap((c) => (c.key && (keyNames as readonly string[]).includes(c.key) ? [[c.key, { command: `/${c.name}`, by: k.name }]] : []));
+    return { F4: { command: "/next", by: "/dev/x" }, F8: { command: "/archive next", by: "/dev/x" }, ...Object.fromEntries(own), ...help };
+  }
+
+  /** What each key does in the open conversation. `works`: the command can be used there. */
+  keysHere(): { key: KeyName; command: string; from: string; works: boolean }[] {
+    const c = this.conversation();
+    const home = this.parent(c) ?? c;
+    const suggested = this.suggestedKeys();
+    return keyNames.flatMap((key) => {
+      const here = home && this.myKeys?.[home.id]?.[key];
+      const mine = this.myKeys?.all?.[key];
+      const command = here ?? mine ?? suggested[key]?.command;
+      if (!command || command === "off") return [];
+      const from = here ? `yours, only in ${this.label(home)}` : mine ? "yours" : `from ${suggested[key]!.by}`;
+      return [{ key, command, from, works: !!this.pressed(command) && !(command === "/archive next" && !this.connector?.thread) }];
+    });
+  }
+
+  /** To show where you type: "F6 markread". What's for here comes first. */
+  keyHints(): { key: KeyName; label: string }[] {
+    const some = this.keysHere().filter((k) => k.works && !(k.key === "F1" && k.command === "/help")); // that one is always there
+    return [...some.filter((k) => k.from !== "yours"), ...some.filter((k) => k.from === "yours")].map((k) => ({ key: k.key, label: cutTo(k.command.slice(1), 16) }));
+  }
+
+  private pressed(command: string): "run" | "type" | null {
+    return pressed(command, { isAdmin: this.isAdmin, here: this.hereCommands(), plugins: this.plugins });
+  }
+
+  /** A function key. `draft`: what's in the input, which stays there. `run`: as if it had been typed and sent. */
+  pressKey(key: KeyName, draft: string, run: (command: string) => void): void {
+    const k = this.keysHere().find((x) => x.key === key);
+    if (!k || this.asking || this.panel) return;
+    const refuse = (text: string) => {
+      this.closePage();
+      this.say(text, "error");
+    };
+    const how = this.pressed(k.command);
+    if (!how) return refuse(`${key} is ${k.command}, which doesn't work here. Change it: /keys configure ${key}`);
+    if (how === "run") return run(k.command);
+    // It needs more text, or goes to someone outside: only Enter does that
+    const text = draft.trim();
+    if (text.startsWith("/")) return refuse(`There's a command in the input already. Send it or clear it first, then ${key}.`);
+    this.emit("draft", `${k.command} ${text}`);
+  }
+
+  private async manageKeys([action, key = ""]: string[], still: () => boolean): Promise<void> {
+    if (action === "list") {
+      const here = this.conversation();
+      const keys = this.keysHere();
+      const free = keyNames.filter((k) => !keys.some((x) => x.key === k));
+      const w = Math.max(0, ...keys.map((k) => k.command.length));
+      return this.show(
+        [`Keys${here ? ` in ${this.label(this.parent(here) ?? here)}` : ""} (change them: /keys configure):`, ...keys.map((k) => `  ${k.key.padEnd(4)} ${k.command.padEnd(w)}  ${k.from}`), ...(free.length ? [`  Free: ${free.join(", ")}`] : [])].join("\n"),
+        still,
+      );
+    }
+    if (!this.myKeys) return this.say("This server is too old for your own keys: it needs /dev/x 1.7", "error");
+    const name = key.toUpperCase();
+    if (name && !(keyNames as readonly string[]).includes(name)) return this.say(`${name.slice(0, 10)} can't have a command. These can: ${keyNames.join(", ")}`, "error");
+    this.openPanel(keysPanel(this.panelHost), name ? `all ${name}` : undefined);
+  }
+
   // ----------------------------------------------------------------- themes
 
   /** One that somebody made here, or that comes with /dev/x. */
@@ -511,10 +591,10 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     if (isNew && !THEME_NAME.test(name)) return this.say("A theme's name is a-z, 0-9 and -, 24 characters at most", "error");
     if (isNew && THINGS.themes!.actions.some((a) => a.name === name)) return this.say(`“${name}” is a command. Give it another name`, "error");
     // From the one that's named first, or else the one in use.
-    const from = isNew ? (words[0] && !words[0].includes("=") ? words.shift()!.toLowerCase() : this.theme) : name;
+    const from = isNew ? (words[0] && !words[0].includes("=") ? words.shift()!.toLowerCase() : this.theme) : name || this.theme;
     const base = this.themeNamed(from);
     if (!base) return unknown(from);
-    if (!isNew && !words.length) return this.say(`Usage: /themes set ${name} title=#ff8800. Its colors: /themes colors ${name}`, "error");
+    if (!isNew && !words.length) return this.openPanel(themePanel(this.panelHost, from)!);
     const t = changeTheme(isNew ? { ...base, about: `${this.me}'s, from ${from}`.slice(0, 60) } : base, words);
     if (typeof t === "string") return this.say(t, "error");
     this.themes = (await this.deps.api.saveTheme(name, t, isNew)).themes;
@@ -1154,6 +1234,9 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
       case "theme": // changed in another of my sessions
         if (this.themeNamed(msg.theme)) this.theme = msg.theme;
         return this.changed();
+      case "keys":
+        this.myKeys = msg.keys;
+        return this.changed();
       case "themes":
         this.themes = msg.themes;
         return this.changed();
@@ -1229,6 +1312,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     this.isAdmin = msg.user.isAdmin;
     this.canExport = msg.export !== false;
     this.themes = msg.themes ?? [];
+    this.myKeys = msg.keys ?? null;
     this.theme = msg.theme && this.themeNamed(msg.theme) ? msg.theme : DEFAULT_THEME;
     this.users = new Map(msg.users.map((u) => [u.username, u.presence]));
     this.bots = new Set(msg.users.filter((u) => u.bot).map((u) => u.username));
@@ -1478,6 +1562,25 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     get theme() {
       return m.theme;
     },
+    get me() {
+      return m.me;
+    },
+    themeNamed: (name) => m.themeNamed(name),
+    madeThemes: () => m.themes,
+    saveTheme: async (name, t) => {
+      m.themes = (await m.deps.api.saveTheme(name, t, false)).themes;
+      m.changed();
+    },
+    keys: () => m.myKeys,
+    suggestedKeys: () => m.suggestedKeys(),
+    changeKeys: (id, keys) => {
+      if (!m.deps.send({ type: "keys", ...(id === null ? {} : { conversationId: id }), keys: keys as Record<KeyName, string | null> })) throw new Error("Not connected. Nothing was saved.");
+      // The server says the same in a moment
+      const scope = String(id ?? "all");
+      m.myKeys = { ...m.myKeys, [scope]: Object.fromEntries(Object.entries({ ...m.myKeys?.[scope], ...keys }).filter((e): e is [string, string] => !!e[1])) };
+    },
+    conversations: () => m.convs.filter((c) => !c.parentId || c.id === m.current),
+    servers: () => m.deps.servers ?? null,
     themeNames: () => [...new Set([...Object.keys(THEMES), ...m.themes.map((t) => t.name)])].sort(),
     useTheme: (name) => m.useTheme(name),
     label: (c) => m.label(c),
@@ -1542,7 +1645,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
   }
 
   private showPluginGuide(p: PluginInfo): void {
-    const fill = p.source?.settings.length ? { fill: () => this.openPanel(pluginPanel(this.panelHost, p)) } : {};
+    const fill = p.source ? { fill: () => this.openPanel(pluginPanel(this.panelHost, p)) } : {};
     this.panel = null;
     this.page = { title: `Set up ${p.name}`, hint: `This is what the plugin says. Esc closes it.`, formatted: p.guide!, ...fill };
     this.changed();
@@ -2011,10 +2114,9 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
         const setting = args[2]?.toUpperCase();
         const p = (await api.adminPlugins(true)).plugins.find((x) => x.name === name);
         if (!p) return this.say(`No plugin named ${name}. See /plugins`, "error");
-        if (action === "setup" || (action === "set" && !setting && p.source)) {
+        if (action === "setup" || (action === "set" && !setting)) {
           if (action === "setup" && p.guide) return still() ? this.showPluginGuide(p) : undefined;
-          if (p.source?.settings.length) return still() ? this.openPanel(pluginPanel(this.panelHost, p)) : undefined;
-          return this.say(p.source ? `${name} has nothing to set.` : `${name} runs at ${p.url}, so its settings are there. It doesn't say more about them.`);
+          return still() ? this.openPanel(pluginPanel(this.panelHost, p)) : undefined;
         }
         if (!p.source) return this.say(`${name} runs at ${p.url}, so its settings are there.`, "error");
         const s = p.source.settings.find((x) => x.name === setting);
@@ -2040,6 +2142,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
         }
         const { plugins } = await api.adminPlugins(true);
         const some = name ? plugins.filter((p) => p.name === name || [name.slice(1), `${name.slice(1)}s`].some((c) => name.startsWith("/") && p.commands.includes(c))) : plugins;
+        if (some[0]?.name === name) return still() ? this.openPanel(pluginPanel(this.panelHost, some[0]), "access") : undefined;
         if (!some.length) return this.say(name ? `No plugin or command ${name}. See /plugins` : "No plugins yet.", "error");
         return this.show(["Who can use plugins' commands:", ...some.flatMap((p) => this.accessLines(p)), "Change it with: /plugins access /command @mary @tom, or admins, or everyone. A plugin's name instead of /command: all its commands."].join("\n"), still);
       }
@@ -2167,8 +2270,13 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
           this.emit("quit");
           return;
         case "help":
-        case "?":
-          return this.show((this.deps.web ? webHelpLines(this.isAdmin, [...this.connectorHelp(), ...this.pluginHelp()], this.canExport) : helpLines(this.isAdmin, !!this.deps.servers, [...this.connectorHelp(), ...this.pluginHelp()], this.canExport)).join("\n"), still, "Commands and keys");
+        case "?": {
+          const more = [...this.connectorHelp(), ...this.pluginHelp()];
+          const rows = this.deps.web ? webHelp(this.isAdmin, more, this.canExport) : appHelp(this.isAdmin, !!this.deps.servers, more, this.canExport);
+          this.show(asLines(rows).join("\n"), still, "Commands and keys");
+          if (this.page && "text" in this.page) this.page.rows = rows;
+          return;
+        }
         case "clear":
           return this.hideNotes();
         case "team": {
@@ -2217,6 +2325,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
           const book = this.deps.servers;
           if (!book) return this.say(`This ${this.deps.web ? "app" : "SSH session"} belongs to one server. Open the other one's address instead.`, "error");
           const [action, name = "", to = ""] = args;
+          if (action === "configure") return this.openPanel(serversPanel(this.panelHost));
           if (action === "remove") return this.say(await book.remove(name));
           if (action === "rename") return to ? this.say(book.rename(name, to)) : this.say("Usage: /servers rename devx.internal work", "error");
           if (action === "login") return book.login(name);
@@ -2234,6 +2343,8 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
             still,
           );
         }
+        case "key":
+          return await this.manageKeys(args, still);
         case "thinginfo":
           return await this.details(args[0] ?? "", args.slice(1).join(" "), still);
         case "groups": {
@@ -2623,6 +2734,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
         case "notify": {
           const conv = needConv();
           const level = args[0] as NotifyLevel;
+          if (!args.length) return this.openPanel(notifyPanel(this.panelHost), String(conv.id));
           if (!notifyLevels.includes(level)) return this.say(`Notifications for ${this.label(conv)}: ${conv.notify}. Change with /notify all|mentions|mute`);
           this.sendOrSay({ type: "notify", conversationId: conv.id, level });
           return this.say(`Notifications for ${this.label(conv)}: ${level}`);

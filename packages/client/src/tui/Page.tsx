@@ -3,7 +3,9 @@
 import React, { useState } from "react";
 import { Box, Text, useInput } from "ink";
 import { layout, parseMarkdown } from "../markdown.js";
-import { pageLines, textRows, type Page as Content, type PageRow } from "../page.js";
+import { headingColor } from "../themes.js";
+import { displayWidth } from "../format.js";
+import { helpRows, pageLines, textRows, type Page as Content, type PageRow } from "../page.js";
 import { Link } from "./Link.js";
 import { Dim, Hint, useTheme } from "./theme.js";
 
@@ -24,7 +26,7 @@ export function Page({ page, plugins, width, height, keys, onClose, tops }: Prop
   const [scroll, setScroll] = useState({ page, top: 0 });
   const top = page.setup !== undefined ? (tops.get(page.setup) ?? 0) : scroll.page === page ? scroll.top : 0; // another page starts at its top
   const answer = "text" in page && page.answer;
-  const body: (PageRow & { dim?: boolean })[] = "text" in page ? textRows(page, width - 1) : "formatted" in page ? layout(parseMarkdown(page.formatted, true) ?? [], width - 1).map((parts) => ({ parts })) : pageLines(page.markdown, width - 1).map(({ text, heading }) => ({ parts: [{ text }], heading }));
+  const body: (PageRow & { dim?: boolean })[] = "text" in page ? (page.rows ? helpRows(page.rows, width - 1) : textRows(page, width - 1)) : "formatted" in page ? layout(parseMarkdown(page.formatted, true) ?? [], width - 1).map((parts) => ({ parts })) : pageLines(page.markdown, width - 1).map(({ text, heading }) => ({ parts: [{ text }], heading }));
   const lines = page.hint ? [...textRows({ text: page.hint }, width - 1).map((r) => ({ ...r, dim: true })), { parts: [] }, ...body] : body;
   const visible = Math.max(1, height - (page.state ? 3 : 2));
   const last = Math.max(0, lines.length - visible);
@@ -54,7 +56,7 @@ export function Page({ page, plugins, width, height, keys, onClose, tops }: Prop
       ) : null}
       <Dim>{`↑↓ PgUp PgDn scroll · ${page.fill ? "Tab fill it in · " : ""}Esc close${last ? ` · ${Math.round((at / last) * 100)}%` : ""}`.padEnd(width).slice(0, width)}</Dim>
       {lines.slice(at, at + visible).map((l, i) => (
-        <Text key={at + i} bold={l.heading} color={l.heading ? theme.accent : l.dim ? (theme.dim ?? "gray") : theme.text} wrap="truncate">
+        <Text key={at + i} bold={l.heading} color={l.heading ? headingColor(theme) : l.dim ? (theme.dim ?? "gray") : theme.text} wrap="truncate">
           {l.parts.length
             ? l.parts.map((p, j) =>
                 p.url ? (
@@ -65,6 +67,10 @@ export function Page({ page, plugins, width, height, keys, onClose, tops }: Prop
                   <Text key={j} bold={!!p.bold} italic={!!p.italic} color={p.code ? theme.accent : p.dim ? (theme.dim ?? "gray") : undefined}>
                     {p.text || " "}
                   </Text>
+                ) : l.heading ? (
+                  <Text key={j}>{p.text}</Text>
+                ) : p.dim ? (
+                  <Dim key={j}>{p.text}</Dim>
                 ) : answer || "markdown" in page ? (
                   <Text key={j}>{p.text || " "}</Text>
                 ) : (
@@ -74,6 +80,7 @@ export function Page({ page, plugins, width, height, keys, onClose, tops }: Prop
                 ),
               )
             : " "}
+          {l.heading && "text" in page ? <Text bold={false} color={theme.border}>{` ${"─".repeat(Math.max(0, width - 2 - displayWidth(l.parts.map((p) => p.text).join(""))))}`}</Text> : null}
         </Text>
       ))}
     </Box>

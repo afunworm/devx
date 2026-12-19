@@ -1492,7 +1492,7 @@ export function createApp(
     log(`connected: ${me.username} (device ${auth.deviceId})`);
 
     const reply = (msg: ServerMessage) => sendTo(client, msg);
-    reply({ type: "hello", protocol: PROTOCOL_VERSION, user: me, conversations: store.listConversations(me.id), users: presenceList(me), theme: store.getTheme(me.id), ...(me.bot ? {} : { themes: store.listThemes() }), version: cfg.version, ...(me.isAdmin && !cfg.allowExport ? { export: false } : {}) });
+    reply({ type: "hello", protocol: PROTOCOL_VERSION, user: me, conversations: store.listConversations(me.id), users: presenceList(me), theme: store.getTheme(me.id), ...(me.bot ? {} : { themes: store.listThemes(), keys: store.getKeys(me.id) }), version: cfg.version, ...(me.isAdmin && !cfg.allowExport ? { export: false } : {}) });
 
     ws.on("pong", () => (client.alive = true));
     ws.on("message", (data) => {
@@ -1724,6 +1724,9 @@ export function createApp(
           return;
         }
 
+        case "keys":
+          if (msg.conversationId !== undefined) member(msg.conversationId);
+          return emit(me.id, { type: "keys", keys: store.changeKeys(me.id, String(msg.conversationId ?? "all"), msg.keys) });
         case "theme":
           store.setTheme(me.id, msg.theme);
           return emit(me.id, { type: "theme", theme: msg.theme });

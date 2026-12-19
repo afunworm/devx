@@ -1,7 +1,8 @@
 // /dev/x in the browser, for phones: the terminal's look, with one panel at a time.
 // The chat itself (state, commands, suggestions) is the terminal client's ChatModel.
+import type { KeyName } from "@devx/protocol";
 import { formatBytes, type FileInfo, type GifHit, type Message } from "@devx/protocol";
-import { Api, blocksOf, buildItems, parseMarkdown, tableWidth, type Block, type Span, ChatModel, choices, formatTime, gifName, isHeading, linkify, detailLines, outMarks, pageBlocks, people, write, splitCommands, splitNames, userColor, type Choice, type ChoiceChannel, type ConnState, type Item, isSwitch, type Field, type Panel } from "devx/web";
+import { Api, blocksOf, buildItems, parseMarkdown, tableWidth, type Block, type Span, ChatModel, choices, formatTime, gapBefore, gifName, isHeading, linkify, detailLines, outMarks, pageBlocks, people, write, splitCommands, splitNames, userColor, type Choice, type ChoiceChannel, type ConnState, type Item, isSwitch, type Field, type Panel } from "devx/web";
 import { copyText, h, sync } from "./dom.js";
 import { login } from "./login.js";
 import { Socket } from "./socket.js";
@@ -145,6 +146,8 @@ function chat() {
   /** What a bot is thinking or writing right now. */
   const live = h("div", { class: "live", hidden: true });
   const suggest = h("div", { class: "suggest", hidden: true });
+  /** What function keys do here, to tap. */
+  const keysBar = h("div", { class: "keys", hidden: true });
   const input = h("textarea", { rows: 1, "aria-label": "Message", enterkeyhint: "send", autocomplete: "off" });
   const file = h("input", { type: "file", multiple: true, hidden: true });
   const compose = h(
@@ -156,7 +159,7 @@ function chat() {
     key("⏎", "Send", () => submit(), "send"),
   );
   // Tapping a button there would take the focus from the input, and the keyboard would jump away.
-  for (const el of [compose, suggest]) el.addEventListener("mousedown", (e) => e.target !== input && e.preventDefault());
+  for (const el of [compose, suggest, keysBar]) el.addEventListener("mousedown", (e) => e.target !== input && e.preventDefault());
   const main = h(
     "div",
     { class: "chat" },
@@ -168,6 +171,7 @@ function chat() {
     live,
     foot,
     suggest,
+    keysBar,
     compose,
     file,
   );
@@ -460,6 +464,10 @@ function chat() {
     }
     if (!v.trim()) return;
     if (model.panel && !model.panel.mayLeave()) return; // it says what isn't saved yet
+    runTyped(v, true);
+  };
+  /** `typed`: it's in the input, which is emptied once it's on its way. */
+  const runTyped = (v: string, typed = false) => {
     stuck = true;
     const cmd = /^\/(\w+)/.exec(v.trim())?.[1]?.toLowerCase() ?? "";
     const local: Record<string, () => void> = {
@@ -471,12 +479,12 @@ function chat() {
     };
     if (Object.hasOwn(local, cmd)) {
       leavePage();
-      setInput("");
+      if (typed) setInput("");
       return local[cmd]!();
     }
     if (model.conn.state !== "online") leavePage(); // it would cover what's said now
-    if (model.conn.state !== "online") return model.say("Not connected. Your message is still in the input.", "error");
-    setInput("");
+    if (model.conn.state !== "online") return model.say(typed ? "Not connected. Your message is still in the input." : "Not connected.", "error");
+    if (typed) setInput("");
     void model.submit(v);
   };
   input.addEventListener("input", () => {
@@ -711,12 +719,12 @@ function chat() {
     const on = (read: () => string) => () => model.panel?.set(field(), read());
     if (isSwitch(f) && (f.value || f.fallback)) {
       const box = h("input", { id, type: "checkbox", disabled: !!f.locked, on: { change: () => model.panel?.set(field(), box.checked ? "yes" : "no") } });
-      return { el: h("label", { class: "field switch" }, box, h("span", {}, h("b", { text: name }), about)), show: () => (box.checked = (model.panel!.valueOf(field()) || field().fallback) === "yes") };
+      return { el: h("label", { class: "field switch" }, box, h("span", {}, h("b", { text: f.label ?? name }), about)), show: () => (box.checked = (model.panel!.valueOf(field()) || field().fallback) === "yes") };
     }
     if (f.choices) {
       const pick = h("select", { id, disabled: !!f.locked }, ...(f.value || f.fallback ? [] : [h("option", { value: "", text: "not set" })]), ...f.choices.map((c) => h("option", { value: c, text: c })));
       pick.addEventListener("change", on(() => pick.value));
-      return { el: h("label", { class: "field" }, h("b", { text: name }), pick, about), show: () => (pick.value = model.panel!.valueOf(field()) || field().fallback || "") };
+      return { el: h("label", { class: "field" }, h("b", { text: f.label ?? name }), pick, about), show: () => (pick.value = model.panel!.valueOf(field()) || field().fallback || "") };
     }
     const text = h("input", { id, type: f.secret ? "password" : "text", disabled: !!f.locked, autocomplete: f.secret ? "new-password" : "off", autocapitalize: "none", autocorrect: "off", spellcheck: "false" });
     text.addEventListener("input", on(() => text.value));
@@ -731,7 +739,7 @@ function chat() {
     };
     // Emptied again: that's not a wish to forget the one there is
     if (f.secret) text.addEventListener("input", () => !text.value && model.panel?.undo(field()));
-    return { el: h("div", { class: "field" }, h("label", { for: id }, h("b", { text: name })), text, forget, about), show };
+    return { el: h("div", { class: "field" }, h("label", { for: id }, h("b", { text: f.label ?? name })), text, forget, about), show };
   }
   function renderPanel() {
     const { panel } = model;
@@ -792,7 +800,9 @@ function chat() {
     pageTitle.textContent = page.title;
     pageWhere.textContent = c ? `over ${model.label(c)}` : "";
     const body =
-      "text" in page
+      "text" in page && page.rows
+        ? page.rows.map((r, i, all) => (typeof r === "string" ? h("h2", { text: r }) : h("div", { class: `help${gapBefore(all, i) ? " gap" : ""}${r[0].startsWith(" ") ? " part" : ""}` }, h("span", {}, ...commands(r[0])), h("span", { class: "dim", text: r[1] }))))
+        : "text" in page
         ? page.text.split("\n").map((l) => (!page.answer && isHeading(l) ? h("h2", { text: l }) : h("div", { class: "line" }, ...linked(l, page.answer ? undefined : commands, page.links))))
         : "formatted" in page
           ? [h("div", { class: "body" }, ...(parseMarkdown(page.formatted, true) ?? []).map(block))]
@@ -908,6 +918,26 @@ function chat() {
   }
 
   const CONN: Record<ConnState, string> = { online: "connected", connecting: "connecting…", offline: "offline", "signed-out": "signed out" };
+  const press = (key: KeyName) => model.pressKey(key, input.value, (command) => runTyped(command));
+  const onFunctionKey = (e: KeyboardEvent) => {
+    if (!root.contains(main)) return document.removeEventListener("keydown", onFunctionKey); // signed out
+    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || model.panel || !inChat() && !wide.matches) return;
+    const k = model.keysHere().find((x) => x.key === e.key);
+    if (!k) return; // the browser's own
+    e.preventDefault();
+    press(k.key);
+  };
+  document.addEventListener("keydown", onFunctionKey);
+  let keysShown = "";
+  function renderKeys() {
+    const keys = model.panel || model.page || model.asking || model.hit ? [] : model.keyHints();
+    const now = JSON.stringify(keys);
+    if (now === keysShown) return;
+    keysShown = now;
+    keysBar.hidden = !keys.length;
+    keysBar.replaceChildren(...keys.map((k) => h("button", { type: "button", title: k.key, on: { click: () => press(k.key) } }, h("span", { class: "dim", text: k.key }), k.label)));
+  }
+
   function renderFoot() {
     const now = model.progressIn(model.current);
     const text = now.map((p) => `${p.username}: ${p.text}`).join("\n");
@@ -978,6 +1008,7 @@ function chat() {
     if (model.hit && model.results) hitBar.textContent = model.hit.ready ? `‹ results · ${model.results.index + 1} of ${model.results.hits.length}` : "Going to that message…";
     if (inChat() || wide.matches) renderMessages();
     renderFoot();
+    renderKeys();
     const unread = model.convs.filter((x) => x.unread && x.notify !== "mute").length;
     document.title = unread ? `(${unread}) /dev/x` : "/dev/x";
   }
