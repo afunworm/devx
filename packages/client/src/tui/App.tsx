@@ -102,15 +102,12 @@ function useLayout() {
   return { columns, rows, width, height, showSidebar, sideW, mainW: width - 2 - sideW - (showSidebar ? 1 : 0) /* outer borders, gap */, bodyH: height - 1 /* status */ - 2 /* outer border */ - 2 /* input + its top border */ };
 }
 
-/** `wide`: without the list and the lines at the sides, so that what's selected with the mouse has nothing else in it. */
-function Frame({ hub, wide, choosing = null, input, status, children }: { hub: Hub; wide?: boolean; choosing?: Choosing | null; input: React.ReactNode; status: React.ReactNode; children: React.ReactNode }) {
+function Frame({ hub, choosing = null, input, status, children }: { hub: Hub; choosing?: Choosing | null; input: React.ReactNode; status: React.ReactNode; children: React.ReactNode }) {
   const theme = useTheme();
-  const { width, height, showSidebar: room, sideW, mainW: main, bodyH } = useLayout();
-  const showSidebar = room && !wide;
-  const mainW = wide ? width : main;
+  const { width, height, showSidebar, sideW, mainW, bodyH } = useLayout();
   return (
     <Box flexDirection="column" width={width} height={height}>
-      <Box flexDirection="column" borderStyle="round" borderColor={theme.border} borderLeft={!wide} borderRight={!wide} width={width} height={height - 1}>
+      <Box flexDirection="column" borderStyle="round" borderColor={theme.border} width={width} height={height - 1}>
         <Box height={bodyH}>
           {showSidebar ? <Sidebar hub={hub} width={sideW} height={bodyH} choosing={choosing} /> : null}
           {showSidebar ? <Box width={1} /> : null}
@@ -225,6 +222,10 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
   /** What /search found is on screen. */
   const results = !switcher && model.results?.open ? model.results : null;
   const panel = switcher ? null : model.panel;
+  /** A field of the panel is being typed in: every key is its. */
+  const [filling, setFilling] = useState(false);
+  const fills = useRef(false); // the same, without waiting for the screen: several keys can arrive at once
+  const inField = !!panel && filling;
   const page = switcher || panel ? null : model.page;
   const lastItem = useRef<{ id: number | null; key?: string }>({ id: null });
 
@@ -269,7 +270,7 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
   }
 
   // ------------------------------------------------------------------ layout
-  const suggestions = completing && !switcher && !results && !panel ? model.suggest(input) : { word: "", items: [] };
+  const suggestions = completing && !switcher && !results ? model.suggest(input) : { word: "", items: [] };
   const sugN = suggestions.items.length;
   const sugH = Math.max(0, Math.min(sugN, MAX_SUGGESTIONS, bodyH - 4));
   const menuOpen = sugH > 0;
@@ -348,7 +349,9 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
     });
 
   useInput((ch, key) => {
-    if (switcher || panel) return; // it has the keyboard
+    if (switcher || inField) return; // it has the keyboard
+    // Going elsewhere drops what isn't saved yet, so that's asked once
+    if (panel && !choosing && ((key.ctrl && (ch === "k" || ch === "p")) || (key.meta && (key.upArrow || key.downArrow || /^[1-9]$/.test(ch)))) && !panel.mayLeave()) return;
     if (results) {
       if (key.ctrl && ch === "k") setSwitcher(true);
       return; // the rest is for the list itself
@@ -387,6 +390,8 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
       if (!key.meta && (key.upArrow || key.downArrow)) return setPicked((sugAt + (key.upArrow ? -1 : 1) + sugN) % sugN);
       if (key.escape) return setCompleting(false);
     }
+    if (panel && input && key.escape) return setInput("");
+    if (panel && !(key.meta && (key.upArrow || key.downArrow || /^[1-9]$/.test(ch)))) return; // the rest is for the panel
     if (key.tab && page?.fill && !input) return page.fill();
     if (key.tab) return move(key.shift ? -1 : 1);
     if (key.meta && key.upArrow) return move(-1);
@@ -403,6 +408,7 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
   });
 
   const submit = (v: string) => {
+    if (panel && v.trim() && !panel.mayLeave()) return setDrafts((n) => n + 1); // it stays in the input
     setInput("");
     setCompleting(false);
     setPicked(-1);
@@ -465,7 +471,6 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
     <Frame
       hub={hub}
       choosing={choosing}
-      wide={!!panel || (!!page && "formatted" in page)}
       input={
         <>
           {where ? <Text color={serverColor(theme, hub, session)} bold>{`${where} `}</Text> : null}
@@ -477,7 +482,8 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
           <LineInput
             value={input}
             history={session.sent}
-            active={!switcher && !results && !panel && choosing === null}
+            active={!switcher && !results && !inField && choosing === null}
+            only={panel ? (text) => !fills.current && text.startsWith("/") && !(panel.current?.kind === "field" && panel.current.field.secret) : undefined}
             escTaken={!!page}
             toEnd={drafts}
             width={width - 6 - (where ? where.length + 1 : 0) - (page && here ? displayWidth(here) + 1 : 0) - displayWidth(outside)}
@@ -490,7 +496,7 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
             }}
             onSubmit={submit}
             mask={!!asking}
-            placeholder={asking ? "hidden: paste it here, then Enter" : aim?.plain ? "sent as you write it   (/team text: only here)" : conv ? `Message ${model.label(conv)}   (/help for commands)` : ""}
+            placeholder={panel ? "/ for a command   (Esc closes the settings)" : asking ? "hidden: paste it here, then Enter" : aim?.plain ? "sent as you write it   (/team text: only here)" : conv ? `Message ${model.label(conv)}   (/help for commands)` : ""}
           />
         </>
       }
@@ -518,10 +524,13 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
           }}
         />
       ) : panel ? (
-        <PanelView panel={panel} width={width} height={bodyH} active={choosing === null} onLeave={() => model.leavePanel()} onOpen={(open) => model.openLink(open)} />
+        <>
+          <PanelView panel={panel} width={mainW} height={bodyH - sugH} active={choosing === null && !input} onFilling={(on) => setFilling((fills.current = on))} taken={() => session.draft !== ""} onLeave={() => model.leavePanel()} onOpen={(open) => model.openLink(open)} />
+          {menuOpen ? <Suggestions items={suggestions.items} selected={sugAt} width={mainW} height={sugH} /> : null}
+        </>
       ) : page ? (
         <>
-          <Page page={page} plugins={model.pluginNames} width={"formatted" in page ? width : mainW} height={bodyH - sugH} keys={choosing ? "off" : menuOpen ? "menu" : input ? "typing" : "all"} onClose={() => model.closePage()} tops={tops.current} />
+          <Page page={page} plugins={model.pluginNames} width={mainW} height={bodyH - sugH} keys={choosing ? "off" : menuOpen ? "menu" : input ? "typing" : "all"} onClose={() => model.closePage()} tops={tops.current} />
           {menuOpen ? <Suggestions items={suggestions.items} selected={sugAt} width={mainW} height={sugH} /> : null}
         </>
       ) : results ? (

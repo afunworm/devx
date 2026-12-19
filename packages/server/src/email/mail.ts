@@ -108,7 +108,8 @@ export const reSubject = (subject: string): string => (/^\s*re\s*:/i.test(subjec
  * stays, like with answers written between the quoted lines, and everything that was forwarded.
  */
 export function newText(text: string, subject: string, answers: boolean): string {
-  const all = text.replace(/\r\n?/g, "\n").replace(/[ \t\u00a0]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  // Newsletters have lines of invisible characters at the top, which would push the text out of sight.
+  const all = text.replace(/\r\n?/g, "\n").replace(/^(?:[^\S\n]|[\u00ad\u034f\u200b-\u200f\u2060\ufeff])+$/gm, "").replace(/[ \t\u00a0]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
   if (!answers || isForward(subject)) return all;
   const lines = all.split("\n");
   // From here on, every line is quoted.

@@ -168,6 +168,14 @@ test("messages from outside: a thread for each conversation, once, and one line 
     assert.equal(s.bodies(s.support).at(-1), "Jane Doe ⇄: Disk is full");
     for (const bad of [{ text: "" }, { text: "x".repeat(4001) }, { from: "Jane" }, { how: "up" }, { ref: "" }]) assert.equal((await s.jane("bad", "x", bad)).status, 400, JSON.stringify(bad).slice(0, 60));
 
+    // A long title that's cut at a space still opens by its name, also one that was saved with the space (before 1.6.1)
+    const long = (await s.jane("long", "The text", { thread: { ref: "t-long", title: "Your quarterly security report from the team is ready" } })).body.thread;
+    const name = "Your quarterly security report from the team is";
+    assert.equal(s.store.db.prepare("SELECT name FROM conversations WHERE id = ?").pluck().get(long), name);
+    s.store.db.prepare("UPDATE conversations SET name = ? WHERE id = ?").run(`${name} `, long);
+    s.store.createThread(s.support, name, s.mary, []);
+    assert.equal(s.store.findThread(s.support, name), long);
+
     // A file, once
     const file = () => fetch(`${s.base}/api/connector/files?channel=${s.support}&thread=t1&ref=f1&name=photo.png&from=Jane`, { method: "POST", headers: { authorization: `Bearer ${s.token}` }, body: "abc" });
     assert.equal((await file()).status, 200);

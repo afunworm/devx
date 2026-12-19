@@ -459,6 +459,7 @@ function chat() {
       return void model.submit(v); // empty: cancels
     }
     if (!v.trim()) return;
+    if (model.panel && !model.panel.mayLeave()) return; // it says what isn't saved yet
     stuck = true;
     const cmd = /^\/(\w+)/.exec(v.trim())?.[1]?.toLowerCase() ?? "";
     const local: Record<string, () => void> = {
@@ -736,7 +737,6 @@ function chat() {
     const { panel } = model;
     panelForm.hidden = !panel;
     pageText.hidden = !!panel;
-    main.classList.toggle("setting", !!panel);
     if (!panel) {
       panelShown = null;
       panelNodes.clear();

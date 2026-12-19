@@ -14,7 +14,7 @@ export type Page = {
   fill?(): void;
 } & ({ markdown: string } | Formatted | PageText);
 
-/** With all the formatting of messages. It takes the whole window, so that commands can be copied from it. */
+/** With all the formatting of messages. */
 export interface Formatted {
   formatted: string;
 }

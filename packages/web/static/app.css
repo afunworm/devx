@@ -125,7 +125,6 @@ video, audio { display: block; max-width: 100%; max-height: 46vh; margin: 4px 0;
 .page h2 { margin: 20px 0 6px; font-size: 15px; color: var(--accent); }
 .page p { margin: 6px 0; } .page .item { padding-left: 2ch; text-indent: -2ch; } .page .item::before { content: "• "; }
 .page .line { white-space: pre-wrap; min-height: 1.5em; } .page .dim { color: var(--dim); } .page .cmd { color: var(--accent); }
-.setting .compose, .setting .suggest { display: none; }
 .panel[hidden], .page .text[hidden], .panel [hidden] { display: none; }
 .panel .rows { max-width: 640px; } .panel small { display: block; color: var(--dim); font-size: 13px; overflow-wrap: anywhere; }
 .panel .field { display: block; margin: 16px 0; } .panel .field b { font-weight: normal; } .panel .changed b { color: var(--warn); } .panel .changed b::after { content: " *"; }

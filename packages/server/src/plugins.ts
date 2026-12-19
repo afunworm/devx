@@ -83,7 +83,7 @@ export function cleanText(s: string): string {
     .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
     .trimEnd();
 }
-export const cleanLine = (s: string, max: number): string => cut(cleanText(s).replace(/\s+/g, " ").trim(), max);
+export const cleanLine = (s: string, max: number): string => cut(cleanText(s).replace(/\s+/g, " ").trim(), max).trimEnd(); // cut at a space: names are looked up without one
 
 /** With a note when something is left out. */
 function cleanAnswer(s: string): string {

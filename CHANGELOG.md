@@ -2,6 +2,13 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.6.1 (2026-12-19)
+
+- **Settings and setup guides only take the place of the conversation**, like the other pages. The sidebar, the input and the line at the bottom stay.
+- In the settings you can send a command without closing them first: just type `/`. And you can type into a field right away, without Enter before it.
+- **Fixed: `/open` showed an empty thread instead of the email** when its subject was longer than 48 characters and was cut right at a space. Emails that are here already open too.
+- Newsletters don't start with a screen of blank lines anymore.
+
 ## 1.6.0 (2026-12-19)
 
 - **`info` for everything:** `/channels info`, `/groups info`, `/threads info`, `/users info`, `/bots info` and `/servers info`, and for admins `/plugins info` and `/connectors info`. Who's in it and who's here, how much was written and when, files, bots, where an email goes, what a plugin may do, how full the server is, and more. With a name after it, or without one for what's open.

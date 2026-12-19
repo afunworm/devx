@@ -327,7 +327,7 @@ a chat admin, in a channel or private group that's for this mailbox (everyone wh
 ```
 
 **`/connectors set #support` opens a panel with all its settings**, and Tab there shows the steps. **`/connectors setup #support` shows all the steps in the chat**, for your provider and with your values filled in: what to click, what to
-copy, and what to do when something doesn't work. The page takes the whole window, comes back after each command, and says at the top whether it
+copy, and what to do when something doesn't work. The page takes the place of the conversation, comes back after each command, and says at the top whether it
 works. In the web app every command has a copy button.
 
 `/connectors` shows what's still missing, and what's wrong. Every new email in the inbox comes in, read or

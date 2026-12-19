@@ -14,6 +14,8 @@ interface Props {
   mask?: boolean;
   /** The suggestion list is open, or a page while the line is empty: ↑/↓ are its keys, and Enter too once something was picked with them. */
   menu?: "open" | "picked";
+  /** A settings panel is above it: an empty line only takes what this says yes to, the other keys are the panel's. */
+  only?: (text: string) => boolean;
   /** Esc closes something else first, so it doesn't count for clearing the line. */
   escTaken?: boolean;
   /** Off while an overlay (the switcher) has the keyboard. */
@@ -29,7 +31,7 @@ interface Props {
 /** Esc pressed again within this time clears the line. */
 const ESC_TWICE_MS = 700;
 
-export function LineInput({ value, onChange, onSubmit, placeholder, active = true, width = 80, toEnd, menu, mask, history, escTaken }: Props) {
+export function LineInput({ value, onChange, onSubmit, placeholder, active = true, width = 80, toEnd, menu, mask, history, escTaken, only }: Props) {
   const [cursor, setCursor] = useState(value.length);
   const own = useRef<string[]>([]);
   const sent = { current: history ?? own.current };
@@ -77,6 +79,7 @@ export function LineInput({ value, onChange, onSubmit, placeholder, active = tru
     }
     escAt.current = 0;
     if (key.meta || key.tab || key.pageUp || key.pageDown || key.escape || (key.ctrl && input === "k")) return;
+    if (only && !value && (key.return || !input || key.ctrl || !only(input))) return;
     if (menu && (key.upArrow || key.downArrow)) return;
     if (menu === "picked" && key.return) return;
     if (key.return) {
@@ -134,7 +137,7 @@ export function LineInput({ value, onChange, onSubmit, placeholder, active = tru
   usePaste((text) => {
     const { value, pos } = live.current;
     const clean = text.replace(/\r\n?/g, "\n").replace(/[\x00-\x09\x0b-\x1f]/g, "");
-    if (clean) set(value.slice(0, pos) + clean + value.slice(pos), pos + clean.length);
+    if (clean && (!only || value || only(clean))) set(value.slice(0, pos) + clean + value.slice(pos), pos + clean.length);
   }, { isActive: active });
 
   if (!value && placeholder) {

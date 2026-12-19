@@ -1164,8 +1164,12 @@ export class Store {
 
   /** The thread with this name (any case): an open one first, then the newest. */
   findThread(parentId: number, name: string): number | null {
-    const rows = this.db.prepare("SELECT id, name FROM conversations WHERE parent_id = ? ORDER BY archived_at IS NOT NULL, id DESC").all(parentId) as { id: number; name: string }[];
-    return rows.find((r) => r.name.toLowerCase() === name.toLowerCase())?.id ?? null; // SQLite's lower() only knows a-z
+    // From outside first: before 1.6.1 a long subject could end in a space, and opening it started an empty thread without the space.
+    const rows = this.db
+      .prepare("SELECT c.id, c.name FROM conversations c LEFT JOIN connector_threads t ON t.conversation_id = c.id WHERE c.parent_id = ? ORDER BY t.conversation_id IS NULL, c.archived_at IS NOT NULL, c.id DESC")
+      .all(parentId) as { id: number; name: string }[];
+    const wanted = name.trim().toLowerCase();
+    return rows.find((r) => r.name.trim().toLowerCase() === wanted)?.id ?? null; // SQLite's lower() only knows a-z
   }
 
   isArchived(conversationId: number): boolean {

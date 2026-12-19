@@ -1,6 +1,7 @@
-// The settings panel. It has the keyboard: the input below it is off while it's open.
-import React, { useState } from "react";
-import { Box, Text, useInput } from "ink";
+// The settings panel, in the place of the conversation. Typing starts changing the field it's on. Only a "/" goes to the input
+// below, and never on a secret: a password mustn't end up where Enter sends it to everyone.
+import React, { useEffect, useState } from "react";
+import { Box, Text, useInput, usePaste } from "ink";
 import { cutTo as cut, displayWidth, lastRows } from "../format.js";
 import { isSwitch, shownValue, type Field, type Panel, type PanelRow } from "../panel.js";
 import { LineInput } from "./LineInput.js";
@@ -13,15 +14,26 @@ interface Props {
   width: number;
   height: number;
   active: boolean;
+  /** A field is being typed in, or not anymore. */
+  onFilling(on: boolean): void;
+  /** There's a command in the input below. */
+  taken(): boolean;
   onLeave(): void;
   onOpen(open: () => unknown): void;
 }
 
-export function PanelView({ panel, width, height, active, onLeave, onOpen }: Props) {
+export function PanelView({ panel, width, height, active, onFilling, taken, onLeave, onOpen }: Props) {
   const theme = useTheme();
   /** What's being typed, for that field. */
   const [edit, setEdit] = useState<{ field: Field; text: string } | null>(null);
   const { spec, current } = panel;
+  const filling = edit !== null;
+  useEffect(() => {
+    onFilling(filling);
+    return () => onFilling(false);
+  }, [filling]);
+  // Another panel came: what was being typed was for the one before
+  useEffect(() => setEdit(null), [panel]);
 
   const start = (field: Field, text: string) => !field.locked && !panel.saving && setEdit({ field, text });
   const finish = () => {
@@ -30,6 +42,17 @@ export function PanelView({ panel, width, height, active, onLeave, onOpen }: Pro
     if (!edit.field.secret || edit.text.trim()) panel.set(edit.field, edit.text);
     setEdit(null);
   };
+
+  /** Typed without Enter first: it takes the place of what was there. Esc brings that back. */
+  const type = (text: string) => {
+    const on = panel.current;
+    const clean = text.replace(/[\x00-\x1f]/g, "").trimStart();
+    if (taken() || on?.kind !== "field" || on.field.choices || !clean || (clean.startsWith("/") && !on.field.secret)) return;
+    if (on.field.locked || panel.saving) return;
+    onFilling(true);
+    setEdit((e) => ({ field: on.field, text: (e?.text ?? "") + clean })); // the next key can come before this is on screen
+  };
+  usePaste((text) => type(text), { isActive: active && !filling });
 
   useInput(
     (ch, key) => {
@@ -64,6 +87,7 @@ export function PanelView({ panel, width, height, active, onLeave, onOpen }: Pro
       }
       if (key.return) return start(field, field.secret ? "" : panel.valueOf(field));
       if (key.delete || key.backspace) return panel.set(field, "");
+      type(ch);
     },
     { isActive: active },
   );
@@ -83,11 +107,12 @@ export function PanelView({ panel, width, height, active, onLeave, onOpen }: Pro
   const keys = edit
     ? "Enter done · Esc as it was · Ctrl+S save"
     : `↑↓ move · ${f?.locked ? "" : f?.choices ? (isSwitch(f) ? "Space switch · " : "←→ choose · ") : f ? "Enter edit · Del forget · " : current?.kind === "link" ? "Enter open · " : ""}${spec.guide ? "Tab guide · " : ""}${spec.save ? "Ctrl+S save · " : ""}Esc ${spec.back ? "back" : "close"}`;
+  const keyRows = wrapText(keys, width - 1);
   const hasSave = panel.stops().some((s) => s.kind === "save");
   const list: (PanelRow | "gap" | "save")[] = rows.flatMap((r, i): (PanelRow | "gap")[] => ("heading" in r && i ? ["gap", r] : [r]));
   if (hasSave) list.push("gap", "save");
   const head = 2 + (spec.state ? 1 : 0);
-  const room = Math.max(3, height - head - 1 - 5 - noteRows.length); // the help below has 4 rows and a gap
+  const room = Math.max(3, height - head - keyRows.length - 5 - noteRows.length); // the help below has 4 rows and a gap
   const at = Math.max(0, list.findIndex((r) => (r === "save" ? current?.kind === "save" : r !== "gap" && isOn(r))));
   const from = Math.max(0, Math.min(at - Math.floor(room / 2), list.length - room));
 
@@ -156,7 +181,11 @@ export function PanelView({ panel, width, height, active, onLeave, onOpen }: Pro
           </Text>
         ))}
       </Box>
-      <Dim wrap="truncate">{keys}</Dim>
+      {keyRows.map((l, i) => (
+        <Dim key={`k${i}`} wrap="truncate">
+          {l}
+        </Dim>
+      ))}
     </Box>
   );
 }

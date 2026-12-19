@@ -273,7 +273,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
   private editing: number | null = null;
   /** On screen instead of the conversation. */
   page: Page | null = null;
-  /** Settings, on screen instead of the conversation. It has the keyboard, the input below is off. */
+  /** Settings, on screen instead of the conversation. The input below only takes commands. */
   panel: Panel | null = null;
   results: Results | null = null;
   /** Counts how often the results came on screen, for the web app. */
@@ -1674,6 +1674,10 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
   async submit(raw: string): Promise<void> {
     const text = raw.trim();
     const { settingUp } = this;
+    if (this.panel && text) {
+      this.panel = null; // whoever calls this has asked about changes that aren't saved
+      this.uncovered();
+    }
     if (this.page && text) this.closePage(); // what it does shows in the conversation, or on a page of its own
     // /connectors setup comes back after each of its commands, also when one asked for a password in between
     if (/^\/connectors? (set|unset) /i.test(text) || this.asking) this.settingUp = settingUp;

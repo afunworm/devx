@@ -34,6 +34,7 @@ test("answers are shown without the earlier emails below them, and nothing else 
   const forwarded = "See below\n\nFrom: Tom <tom@x.com>\nSent: Monday\nTo: Jane\nSubject: Offer\n\nThe offer";
   assert.equal(newText(forwarded, "Fwd: Offer", true), forwarded);
   assert.equal(newText(forwarded, "Offer", false), forwarded);
+  assert.equal(newText("\u200c \u034f\u00a0\n\u200c\n \u200b\nSale\n\u200c\nToday", "Sale", false), "Sale\n\nToday");
 
   assert.equal(titleOf("RE: Fwd: AW:  Where is   my order?"), "Where is my order?");
   assert.equal(titleOf("Re: "), "(no subject)");
