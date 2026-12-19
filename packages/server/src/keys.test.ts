@@ -20,9 +20,9 @@ test("keys: kept for each person, told to all their devices, and only commands",
     for (const c of [a, b]) assert.deepEqual((await c.next("keys")).keys, { all: { F9: "/weather San Diego", F4: "off" } });
     a.ws.send(JSON.stringify({ type: "keys", conversationId: it, keys: { F6: "/who" } }));
     await a.next("keys");
-    a.ws.send(JSON.stringify({ type: "keys", keys: { F4: null } }));
+    a.ws.send(JSON.stringify({ type: "keys", keys: { F4: null, F2: null } }));
     assert.deepEqual((await a.next("keys")).keys, { all: { F9: "/weather San Diego" }, [it]: { F6: "/who" } });
-    for (const bad of [{ keys: { F2: "/who" } }, { keys: { F9: "hello" } }, { keys: { F9: "//hello" } }, { keys: { F9: "/a\nb" } }, { conversationId: secret, keys: { F9: "/who" } }]) {
+    for (const bad of [{ keys: { F11: "/who" } }, { keys: { F9: "hello" } }, { keys: { F9: "//hello" } }, { keys: { F9: "/a\nb" } }, { conversationId: secret, keys: { F9: "/who" } }]) {
       a.ws.send(JSON.stringify({ type: "keys", ...bad }));
       await a.next("error");
     }
@@ -36,8 +36,8 @@ test("keys: kept for each person, told to all their devices, and only commands",
   }
 });
 
-test("a connector suggests keys: once each, and not F1", () => {
+test("a connector suggests keys: once each, and not F1 to F3", () => {
   const of = (...keys: unknown[]) => parseDescribe({ v: 1, about: "x", commands: keys.map((key, i) => ({ name: `cmd${i}`, hint: "x", where: "thread", key })) }).commands.map((c) => c.key);
   assert.deepEqual(of("F6", undefined), ["F6", undefined]);
-  for (const bad of [["F1"], ["F2"], ["f6"], [6], ["F6", "F6"]]) assert.throws(() => of(...bad), /key|twice/);
+  for (const bad of [["F1"], ["F2"], ["F3"], ["F11"], ["f6"], [6], ["F6", "F6"]]) assert.throws(() => of(...bad), /key|twice/);
 });

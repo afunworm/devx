@@ -748,6 +748,8 @@ test("/servers: lists, goes to, adds and names; only where there can be several"
       did.push(`open ${n}`);
       if (n === "down") throw new Error("doesn't know the server down");
     },
+    next: () => void did.push("next"),
+    toggleAll: () => void did.push("all"),
     add: (n: string) => void did.push(`add ${n}`),
     login: (n: string) => void did.push(`login ${n}`),
     rename: (n: string, to: string) => (did.push(`rename ${n} ${to}`), "ok"),
@@ -767,9 +769,15 @@ test("/servers: lists, goes to, adds and names; only where there can be several"
   for (const line of ["/servers open b.internal", "/server add chat.example.com", "/servers add", "/servers login", "/servers rename b.internal home", "/servers remove b.internal", "/servers open down"]) await m.submit(line);
   assert.deepEqual(did, ["open b.internal", "add chat.example.com", "add ", "login ", "rename b.internal home", "remove b.internal", "open down"]);
   assert.match(allNotes(m), /doesn't know the server down/);
-  assert.deepEqual(m.suggest("/servers ").items.map((i) => i.label), ["info", "add", "open", "configure", "rename", "login", "sync", "remove"]);
+  assert.deepEqual(m.suggest("/servers ").items.map((i) => i.label), ["info", "add", "open", "next", "all", "configure", "rename", "login", "sync", "remove"]);
   assert.deepEqual(m.suggest("/servers open ").items.map((i) => i.insert), ["b.internal", "c.internal"]);
   assert.deepEqual(m.suggest("/servers rename w").items.map((i) => i.insert), ["work "]);
+  // F10 and F12 go between servers, the first keys are free
+  did.length = 0;
+  assert.deepEqual(m.keysHere().map((k) => `${k.key} ${k.command}`), ["F1 /help", "F10 /servers next", "F12 /servers all"]);
+  for (const key of ["F2", "F3", "F10", "F12"] as const) m.pressKey(key, "", (c) => void m.submit(c));
+  await tick();
+  assert.deepEqual([did, m.keyHints()], [["next", "all"], []]);
   await m.submit("/theme amber"); // stays on this device
   assert.deepEqual(themes, ["amber"]);
 
@@ -778,6 +786,7 @@ test("/servers: lists, goes to, adds and names; only where there can be several"
   await tick();
   assert.equal(one.update?.to, "1.9.0");
   assert.deepEqual(one.suggest("/serv").items, []);
+  assert.deepEqual(one.keysHere().map((k) => k.key), ["F1"]);
   await one.submit("/servers");
   assert.match(allNotes(one), /belongs to one server/);
   await one.submit("/help");

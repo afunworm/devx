@@ -163,7 +163,9 @@ export const THINGS: Record<string, Thing> = {
     actions: [
       { name: "info", example: "host", optional: true, hint: "all about it, or this one", from: "servers", runs: ["thinginfo", "server"] },
       { name: "add", example: "address", optional: true, hint: "sign in to another one", runs: ["server", "add"] },
-      { name: "open", example: "host", hint: "go to it (F2: the next one)", from: "servers", runs: ["server", "open"] },
+      { name: "open", example: "host", hint: "go to it", from: "servers", runs: ["server", "open"] },
+      { name: "next", hint: "go to the next one", runs: ["server", "next"] },
+      { name: "all", hint: "all in the sidebar, or one", runs: ["server", "all"] },
       { name: "configure", hint: "what you call each one", runs: ["server", "configure"] },
       { name: "rename", example: "host work", hint: "what you call it", from: "servers", runs: ["server", "rename"] },
       { name: "login", example: "host", optional: true, hint: "sign in there again", from: "servers", runs: ["server", "login"] },

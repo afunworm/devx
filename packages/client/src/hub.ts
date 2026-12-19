@@ -178,14 +178,14 @@ export class Hub extends EventEmitter<{ change: []; quit: [] }> {
     this.changed();
   }
 
-  /** F2. */
+  /** /servers next, usually on F10. */
   next(step = 1): void {
     if (!this.sessions.length) return;
     const at = this.active ? this.sessions.indexOf(this.active) : -1;
     if (this.several || this.signIn) this.activate(this.sessions[(at + step + this.sessions.length) % this.sessions.length]!);
   }
 
-  /** F3. */
+  /** /servers all, usually on F12. */
   toggleAll(): void {
     if (this.o.only) return;
     this.all = !this.all;
@@ -351,7 +351,7 @@ export class Hub extends EventEmitter<{ change: []; quit: [] }> {
     for (const url of added) if (!this.sessions.some((x) => x.serverUrl === url)) this.add(url);
     void this.sync().catch(() => {});
     this.changed();
-    return `Added ${added.map((u) => nameOf(loadConfig(), u)).join(", ") || "nothing new"}. F2 goes to the next server, to sign in. From now on this computer's list is synced with ${nameOf(loadConfig(), offered.home)} too.`;
+    return `Added ${added.map((u) => nameOf(loadConfig(), u)).join(", ") || "nothing new"}. /servers next goes to the next one, to sign in. From now on this computer's list is synced with ${nameOf(loadConfig(), offered.home)} too.`;
   }
 
   /** One at a time. Null: it's off, or that server isn't connected. "gone": the list was deleted there. */
@@ -434,6 +434,8 @@ export class Hub extends EventEmitter<{ change: []; quit: [] }> {
       return { name: s.name, serverUrl: s.serverUrl, username: s.username, api: s.chat?.api ?? null, state: s.chat?.conn.state ?? "signed out" };
     },
     open: (name) => this.activate(this.find(name)),
+    next: () => this.next(),
+    toggleAll: () => this.toggleAll(),
     add: (address) => this.openSignIn(address),
     login: (name) => this.openSignIn(name ? this.find(name).serverUrl : this.active!.serverUrl, false, true),
     rename: (name, to) => {

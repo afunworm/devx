@@ -104,6 +104,9 @@ export interface ServerBook {
   /** Empty: the one that's open. `api` null: signed out there. */
   info(name: string): { name: string; serverUrl: string; username?: string; api: Api | null; state: string };
   open(name: string): void;
+  next(): void;
+  /** All of them in the sidebar, or only the open one. */
+  toggleAll(): void;
   /** Asks for the address if it's empty. */
   add(address: string): void;
   /** Again, for example with SSO this time. Empty: the one that's open. */
@@ -159,10 +162,10 @@ const HELP_ROWS: (string | [string, string])[] = [
   "KEYS",
   ["Ctrl+K", "switch conversation"],
   ["Ctrl+P", "people: pick one to write"],
-  ["F2", "next server"],
-  ["F3", "all servers, or one"],
   ["F1", "this help"],
-  ["F4 to F12", "yours: /keys configure"],
+  ["F2 to F12", "yours: /keys configure"],
+  ["F10", "next server"],
+  ["F12", "all servers, or one"],
   ["Tab", "complete a /command or @name"],
   ["Alt+↓, Alt+↑", "next, previous (also Tab)"],
   ["Alt+1..9", "jump to number"],
@@ -206,7 +209,7 @@ const adminRows = (canExport: boolean) => ADMIN_ROWS.filter(([c]) => canExport |
 /** Without /servers and its actions where there's only one. */
 const helpRows = (servers: boolean) => {
   const at = HELP_ROWS.findIndex((r) => r[0] === "/servers");
-  return servers ? HELP_ROWS : HELP_ROWS.filter((r, i) => r[0] !== "F2" && r[0] !== "F3" && (i < at || i > at + THINGS["servers"]!.actions.length));
+  return servers ? HELP_ROWS : HELP_ROWS.filter((r, i) => r[0] !== "F10" && r[0] !== "F12" && (i < at || i > at + THINGS["servers"]!.actions.length));
 };
 
 /** One short line per command, so it stays readable next to the sidebar on a small terminal. */
@@ -484,13 +487,18 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
   /** My own ones. Null: the server is from before 1.7. */
   myKeys: KeyMap | null = null;
 
-  /** What keys do here if I say nothing: help, going through what a connector brings, and what it suggests itself. */
-  private suggestedKeys(): Partial<Record<KeyName, { command: string; by: string }>> {
-    const help = { F1: { command: "/help", by: "/dev/x" } };
+  /**
+   * What keys do here if I say nothing: help, going between servers, going through what a connector brings, and what it suggests
+   * itself. The first keys stay free for people's own.
+   */
+  private suggestedKeys(): ReturnType<PanelHost["suggestedKeys"]> {
+    const ours = (command: string) => ({ command, by: "/dev/x", everywhere: true });
+    const several = (this.deps.servers?.list().length ?? 0) > 1;
+    const always = { F1: ours("/help"), ...(several ? { F10: ours("/servers next"), F12: ours("/servers all") } : {}) };
     const k = this.connector;
-    if (!k) return help;
+    if (!k) return always;
     const own = k.commands.flatMap((c) => (c.key && (keyNames as readonly string[]).includes(c.key) ? [[c.key, { command: `/${c.name}`, by: k.name }]] : []));
-    return { F4: { command: "/next", by: "/dev/x" }, F8: { command: "/archive next", by: "/dev/x" }, ...Object.fromEntries(own), ...help };
+    return { F4: { command: "/next", by: "/dev/x" }, F8: { command: "/archive next", by: "/dev/x" }, ...Object.fromEntries(own), ...always };
   }
 
   /** What each key does in the open conversation. `works`: the command can be used there. */
@@ -510,7 +518,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
 
   /** To show where you type: "F6 markread". What's for here comes first. */
   keyHints(): { key: KeyName; label: string }[] {
-    const some = this.keysHere().filter((k) => k.works && !(k.key === "F1" && k.command === "/help")); // that one is always there
+    const some = this.keysHere().filter((k) => k.works && !(k.key === "F1" && k.command === "/help") && !/^\/servers (next|all)$/.test(k.command)); // the screen has these by itself
     return [...some.filter((k) => k.from !== "yours"), ...some.filter((k) => k.from === "yours")].map((k) => ({ key: k.key, label: cutTo(k.command.slice(1), 16) }));
   }
 
@@ -2325,6 +2333,8 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
           const book = this.deps.servers;
           if (!book) return this.say(`This ${this.deps.web ? "app" : "SSH session"} belongs to one server. Open the other one's address instead.`, "error");
           const [action, name = "", to = ""] = args;
+          if (action === "next") return book.next();
+          if (action === "all") return book.toggleAll();
           if (action === "configure") return this.openPanel(serversPanel(this.panelHost));
           if (action === "remove") return this.say(await book.remove(name));
           if (action === "rename") return to ? this.say(book.rename(name, to)) : this.say("Usage: /servers rename devx.internal work", "error");
@@ -2337,7 +2347,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
           const pad = Math.max(...list.map((s) => s.name.length));
           return this.show(
             [
-              "Servers (F2 next one, F3 all or one in the sidebar):",
+              "Servers (/servers next, /servers all; their keys: /keys):",
               ...list.map((s) => `  ${s.current ? "✓" : " "} ${s.name.padEnd(pad)}  ${s.signedIn ? `${s.username ?? ""}${s.online ? "" : ", offline"}` : "signed out"}${s.unread ? `, ${s.unread} unread` : ""}${s.host === s.name ? "" : `  ${s.host}`}`),
             ].join("\n"),
             still,

@@ -18,7 +18,7 @@ export interface PanelHost {
   /** My keys. Null: the server is too old for them. */
   keys(): KeyMap | null;
   /** What a key does here without one of mine, and who says so. */
-  suggestedKeys(): Partial<Record<KeyName, { command: string; by: string }>>;
+  suggestedKeys(): Partial<Record<KeyName, { command: string; by: string; everywhere?: boolean }>>;
   changeKeys(conversationId: number | null, keys: Partial<Record<KeyName, string | null>>): void;
   /** My channels, groups and dms. */
   conversations(): Conversation[];
@@ -119,7 +119,7 @@ export function keysPanel(h: PanelHost): PanelSpec {
     title: "Keys",
     rows: [
       { heading: "Everywhere" },
-      ...fields("all", (key) => `the command that ${key} runs in every conversation. One that needs more text, or goes to someone outside, is only typed for you`, (key) => (key === "F1" ? suggested.F1?.command : undefined)),
+      ...fields("all", (key) => `the command that ${key} runs in every conversation. One that needs more text, or goes to someone outside, is only typed for you`, (key) => (suggested[key]?.everywhere ? suggested[key].command : undefined)),
       ...(home
         ? [
             { heading: `Only in ${h.label(home)}` },

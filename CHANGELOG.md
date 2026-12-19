@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.7.1 (2026-12-19)
+
+- **F2 and F3 are free for your own commands.** With several servers, F10 now goes to the next one and F12 shows all or one in the sidebar. Change those too with `/keys configure`: they're the commands `/servers next` and `/servers all`.
+
 ## 1.7.0 (2026-12-19)
 
 - **Your own keys:** `/keys configure` puts any command on F1 and F4 to F12, like `/weather San Diego` on F9. Everywhere, or only in the open channel. They're kept with your account, so you have them on every computer, over SSH and in the web app.

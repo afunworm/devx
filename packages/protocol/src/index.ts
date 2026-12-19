@@ -36,11 +36,11 @@ export type User = z.infer<typeof UserSchema>;
 
 // -------------------------------------------------------------------- keys
 
-/** Function keys that can have a command (/keys). F2 and F3 are for servers, terminals take F11 for themselves. */
-export const keyNames = ["F1", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F12"] as const;
+/** Function keys that can have a command (/keys). Terminals take F11 for themselves. */
+export const keyNames = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F12"] as const;
 export type KeyName = (typeof keyNames)[number];
-/** Those a connector can suggest: F1 is help for everyone, until they change it. */
-export const connectorKeys = keyNames.filter((k) => k !== "F1");
+/** Those a connector can suggest: F1 is help for everyone, until they change it, and F2 and F3 stay free for people's own. */
+export const connectorKeys = keyNames.filter((k) => !["F1", "F2", "F3"].includes(k));
 /** What a key can do: a command, or "off". Never a message: that would be sent with one key. */
 export const KEY_COMMAND = /^(off|\/(?!\/)\S[^\n]{0,198})$/;
 const KeySetSchema = z.record(z.string(), z.string());

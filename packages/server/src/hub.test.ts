@@ -76,7 +76,7 @@ test("two servers at once: live on both, and whatever is typed goes to the open 
     await until("made", () => t.work.store.getUserByName("newbie"));
     assert.equal(t.home.store.getUserByName("newbie"), null);
 
-    // Tab goes through both servers, F2 to the next one, and what was open is read
+    // Tab goes through both servers, F10 to the next one, and what was open is read
     const names = hub.order().map((x) => `${x.session.name}:${x.c.name}`);
     assert.deepEqual(names, ["work:general", "home:general"]);
     hub.cycle(1);
@@ -194,6 +194,7 @@ test("adding, signing in again, renaming and removing a server, all from the cha
 test("on screen: all servers or one, where you write, drafts that stay with their server, and the keys", async () => {
   const t = await two();
   t.write(t.both);
+  for (const { id } of t.home.store.db.prepare("SELECT id FROM users").all() as { id: number }[]) t.home.store.changeKeys(id, "all", { F2: "/servers next" });
   const stdout = Object.assign(new PassThrough(), { columns: 110, rows: 24 });
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => stdin, ref: () => stdin, unref: () => stdin });
   let frame = "";
@@ -216,18 +217,20 @@ test("on screen: all servers or one, where you write, drafts that stay with thei
     assert.match(s, /work[^]*1 # general[^]*@mary[^]*home[^]*2 # general[^]*@alex/);
     assert.match(s, /work > /);
     await press("a secret plan for work");
-    await press("\x1bOQ"); // F2
+    await press("\x1bOQ"); // F2 is free now
+    assert.match(await screen(), /work > a secret plan[^]*F10 next server/);
+    await press("\x1b[21~"); // F10
     s = await screen();
     assert.match(s, /home > /);
     assert.doesNotMatch(s, /secret plan/, "a draft never moves to another server");
-    await press("\x1bOR"); // F3
+    await press("\x1b[24~"); // F12
     s = await screen();
     assert.doesNotMatch(s, /@mary/);
     assert.match(s, /@alex/);
-    await press("\x1b[[B"); // F2 on a Windows console
+    await press("\x1b[[B"); // F2 on a Windows console: their own key for it on this server
     s = await screen();
     assert.match(s, /work > a secret plan for work/);
-    await press("\x1b[13~"); // F3
+    await press("\x1b[24~"); // F12
     await press("\x10"); // Ctrl+P, then through the people of both servers
     for (let i = 0; i < 6; i++) await press("\x1b[B");
     await press("\r");

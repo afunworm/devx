@@ -147,7 +147,7 @@ Up to 30. They're only suggested, and only work, in your channels. Two connector
 - `hint`: what it does, up to 60 characters. `example`: an example of the text it takes; leave it out if it takes none. `optional: true`: it also works without the text. If the example starts with `@`, people are suggested.
 - `sends: true`: the text leaves the chat. While someone types it, the chat shows who gets it.
 - `confirm: true`: the chat asks first. For what can't be undone.
-- `key` (1.7 or newer, in `connector.features` as `"keys"`): a function key to suggest for it, `"F4"` to `"F10"` or `"F12"`, each only once. Only for a command or two that people use all day. It works in your channels, people's own keys come first (`/keys configure`), and a command with `sends` or one that needs text is only typed into the input. The chat itself has F4 for `/next` and F8 for `/archive next` there; yours would replace them. Older servers ignore it.
+- `key` (1.7 or newer, in `connector.features` as `"keys"`): a function key to suggest for it, `"F4"` to `"F10"` or `"F12"`, each only once. Only for a command or two that people use all day. It works in your channels, people's own keys come first (`/keys configure`), and a command with `sends` or one that needs text is only typed into the input. The chat itself has F4 for `/next` and F8 for `/archive next` there; yours would replace them. For people with several servers, F10 and F12 go between those instead. Older servers ignore it.
 - `file: true` (with `sends`): it sends the last file that person uploaded in the thread. You get `file` with its name and content.
 - `plain: true`: replies can be direct: what people type without a command goes out as this one. See "Live chat".
 - `retry: true` (library only): see "Never twice".

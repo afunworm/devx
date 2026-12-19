@@ -197,7 +197,8 @@ every time. Keys can also be added from elsewhere: `devx keys add "<key>"`.
 | Alt+↑/↓, Shift+Tab | previous / next conversation, then the people you haven't written with yet: Enter opens that chat |
 | Alt+1..9 | jump to conversation N |
 | Ctrl+P | people in the sidebar: ↑/↓, Tab or a letter, Enter opens a dm |
-| F2, F3 | with several servers: the next one; all of them or one in the sidebar |
+| F10, F12 | with several servers: the next one; all of them or one in the sidebar |
+| F1 to F12 | F1 is help, the others can have any command: `/keys configure` |
 | PgUp / PgDn | scroll back / forward |
 | Esc | close a list or answer that has its own screen; otherwise back to the latest; once there, hide notes (questions, errors, plugins' answers: the text only you see) |
 | Esc twice | clear the input (↑ brings the text back) |
@@ -219,7 +220,7 @@ Lists and help open on their own screen. You can type below it, and it stays unt
 | `/users`, `/who` | everyone / the members here, and who's online |
 | `-y` in a command that asks first | don't ask: `/delete -y 1 2 3`, `/bots delete -y helper`. Not for plugins from GitHub, where you have to see what they ask for |
 | `/users create\|reset\|signout\|promote\|demote\|delete <name>` | admins: manage accounts, and `/users` shows their details (the last admin can't be demoted or deleted) |
-| `/servers`, `/servers add\|open\|rename\|login\|sync\|remove …` | your servers, see [Several servers](#several-servers) |
+| `/servers`, `/servers add\|open\|next\|all\|rename\|login\|sync\|remove …` | your servers, see [Several servers](#several-servers) |
 | `/ssh` | a code to sign in on a machine without /dev/x, over SSH |
 | `/changelog` | what changed in each version, on a page of its own: ↑/↓ and PgUp/PgDn scroll, Esc goes back |
 | `/theme`, `/theme <name>` | color themes: `matrix` (default), `amber`, `cyberpunk`, `nord`, `contrast`, `contrast-light` (high contrast), `dracula`, `gruvbox`, `tokyo`, `synthwave`, `mono`, `classic`; saved on this device (with your account over SSH and in the web app) |
@@ -232,7 +233,7 @@ Lists and help open on their own screen. You can type below it, and it stays unt
 | `/channels clear #name` | admins: delete everything in a channel, for everyone: messages, files and threads. Nothing stays in their place. It says how much that is and asks first; there's no undo |
 | `/settings` | a panel with everything you can change: theme, notifications, this channel; for admins also the server, connectors and plugins. ↑↓ move, Space or ←→ choose, Enter types, Ctrl+S saves all of it, Tab shows how to set it up, Esc goes back |
 | `/channels info [#name]`, `/groups`, `/threads`, `/users`, `/bots`, `/servers info [name]` | all there is to know about one: people, messages, files, bots, dates, for servers also version, SSH fingerprint and uploads. Without a name: the open one. Admins also: `/plugins info name`, `/connectors info [name]`, and more about people and servers |
-| `/keys configure`, `/keys` | what F1 and F4 to F12 do: any command, everywhere or only in one channel. Kept on the server with your account. F1 is help; in channels with a connector F4 is `/next` and F8 `/archive next`, and with email F6 `/markread`. `off` turns one off. In the web app they're also buttons |
+| `/keys configure`, `/keys` | what F1 to F12 do (not F11, which terminals take themselves): any command, everywhere or only in one channel. Kept on the server with your account. F1 is help; in channels with a connector F4 is `/next` and F8 `/archive next`, and with email F6 `/markread`. With several servers F10 is `/servers next` and F12 `/servers all`. `off` turns one off. In the web app they're also buttons |
 | `/channels set`, `/groups set` | the same for the open one only: notifications, topic, what bots read, how replies to people outside work. Admins, directly: `/channels set bots all\|mentions\|auto`, `/channels set replies direct\|command` |
 | `/post` | share the last plugin answer you got here with everyone in the conversation |
 | `/open`, `/open 3`, `/open name` | open a conversation that came in from outside (see [Connectors](#connectors)), or a thread by name. The numbers show while you type it: next to the messages, or as a list if you're in a thread |
@@ -288,7 +289,7 @@ of each other: each has its own accounts, and can have a private address or a pu
 - **A new computer:** `/servers sync home` keeps your list on one of your servers. Sign in there first on the new computer: it shows the others with their addresses, and `/servers yes` adds them. You sign in to each once.
   Only addresses and names are kept, never logins, but whoever runs that server can see them. Nothing changes by itself on your other computers: new servers are offered, and what you remove on one stays on the others. `/servers sync off` stops it here, `/servers sync delete` deletes the list.
 - **All are connected all the time.** Unread counts and notifications come from each, with its name. If one is down, the others go on.
-- **F3** switches between all servers in the sidebar and only the open one. **F2** goes to the next server. Tab, Alt+↑/↓, Alt+1..9 and Ctrl+K work across all that are shown. The chat remembers both.
+- **F12** (`/servers all`) switches between all servers in the sidebar and only the open one. **F10** (`/servers next`) goes to the next server. Tab, Alt+↑/↓, Alt+1..9 and Ctrl+K work across all that are shown. The chat remembers both.
 - **The input says where you are**: `home > `, with a color for each server. What you type, commands, plugins and `/post` only ever go to that one. An unfinished message stays with its server.
 - The theme belongs to this device, not to a server.
 - Over SSH and in the web app there is one server: the one you connected to.

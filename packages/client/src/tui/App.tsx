@@ -6,7 +6,7 @@
 // │ > _                                                │
 // ╰────────────────────────────────────────────────────╯
 //  ● bryan@devx.internal · Ctrl+K switch · /help
-// With several servers, the sidebar has all of them, or the open one (F3), and the input says where you are.
+// With several servers, the sidebar has all of them, or the open one (F12), and the input says where you are.
 import React, { useEffect, useReducer, useRef, useState } from "react";
 import { Box, Text, useApp, useInput, useStdin, useStdout, useWindowSize } from "ink";
 import type { KeyName } from "@devx/protocol";
@@ -34,13 +34,9 @@ const MAX_SUGGESTIONS = 6;
 const MAX_PROGRESS = 6;
 const AWAY_AFTER_MS = 5 * 60_000;
 
-/** F2 and F3, as different terminals send them. Ink knows them, but doesn't tell. */
-const F2 = new Set(["\x1bOQ", "\x1b[12~", "\x1b[[B", "\x1b[Q"]);
-const F3 = new Set(["\x1bOR", "\x1b[13~", "\x1b[[C", "\x1b[R"]);
-
-/** The ones that can have a command. */
+/** Function keys, as different terminals send them. Ink knows them, but doesn't tell. */
 const KEYS = new Map(
-  ([["F1", "OP", "[11~", "[[A", "[P"], ["F4", "OS", "[14~", "[[D", "[S"], ["F5", "[15~", "[[E"], ["F6", "[17~"], ["F7", "[18~"], ["F8", "[19~"], ["F9", "[20~"], ["F10", "[21~"], ["F12", "[24~"]] as [KeyName, ...string[]][]).flatMap(([key, ...all]) => all.map((x): [string, KeyName] => [`\x1b${x}`, key])),
+  ([["F1", "OP", "[11~", "[[A", "[P"], ["F2", "OQ", "[12~", "[[B", "[Q"], ["F3", "OR", "[13~", "[[C", "[R"],["F4", "OS", "[14~", "[[D", "[S"], ["F5", "[15~", "[[E"], ["F6", "[17~"], ["F7", "[18~"], ["F8", "[19~"], ["F9", "[20~"], ["F10", "[21~"], ["F12", "[24~"]] as [KeyName, ...string[]][]).flatMap(([key, ...all]) => all.map((x): [string, KeyName] => [`\x1b${x}`, key])),
 );
 
 export function App({ hub, imageMode }: { hub: Hub; imageMode: ResolvedImageMode }) {
@@ -49,13 +45,19 @@ export function App({ hub, imageMode }: { hub: Hub; imageMode: ResolvedImageMode
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const away = useRef(false);
   const idleTimer = useRef<NodeJS.Timeout | null>(null);
+  /** As it's on screen, so that one key isn't taken twice when it leads to another server's sign-in. */
+  const signingIn = useRef(false);
+  signingIn.current = !!hub.signIn || !hub.active?.chat;
 
   useEffect(() => {
     const onChange = () => rerender();
     const onQuit = () => exit();
+    // In a chat, people's own keys decide. There are none before signing in.
     const onKey = (data: unknown) => {
-      if (F2.has(String(data))) hub.next();
-      else if (F3.has(String(data))) hub.toggleAll();
+      if (!signingIn.current) return;
+      const key = KEYS.get(String(data));
+      if (key === "F10") hub.next();
+      else if (key === "F12") hub.toggleAll();
     };
     hub.on("change", onChange);
     hub.on("quit", onQuit);
@@ -187,7 +189,7 @@ function SigningIn({ hub }: { hub: Hub }) {
       status={
         <>
           {hub.several ? <Servers hub={hub} /> : null}
-          <Dim>{hub.sessions.length ? "  ·  F2 next server · Ctrl+C quit" : " /dev/x · Ctrl+C quit"}</Dim>
+          <Dim>{hub.sessions.length ? "  ·  F10 next server · Ctrl+C quit" : " /dev/x · Ctrl+C quit"}</Dim>
         </>
       }
     >
@@ -236,12 +238,22 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
   const page = switcher || panel ? null : model.page;
   const lastItem = useRef<{ id: number | null; key?: string }>({ id: null });
 
+  const serverKey = (action: string, label: string) => {
+    const key = model.keysHere().find((k) => k.command === `/servers ${action}`)?.key;
+    return key ? `${key} ${label} · ` : "";
+  };
+
   // Function keys with a command
   useEffect(() => {
     const onKey = (data: unknown) => {
       const key = KEYS.get(String(data));
-      if (!key || switcher || choosing || results) return;
-      if (model.panel) return void (!fills.current && model.panel.press(key));
+      if (!key) return;
+      if (model.panel && (fills.current || model.panel.press(key))) return;
+      // To another server from anywhere: what's open here stays as it is
+      const command = model.keysHere().find((k) => k.key === key)?.command;
+      if (command === "/servers next" && hub.several) return hub.next();
+      if (command === "/servers all" && hub.several) return hub.toggleAll();
+      if (switcher || choosing || results) return;
       model.pressKey(key, session.draft, (command) => {
         setScroll(0);
         void model.submit(command);
@@ -530,7 +542,7 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
             {" "}
             {st === "online" ? (hub.several ? "" : `${model.me}@${host}`) : st}
             {model.conn.detail && st !== "online" ? ` — ${model.conn.detail}` : ""}
-            <Hint>{`  ·  ${panel ? "" : model.keyHints().map((k) => `${k.key} ${k.label} · `).join("")}${hub.several ? `F2 next server · F3 ${hub.all ? "one" : "all"} · ` : ""}Ctrl+K switch · Ctrl+P people · F1 help · Ctrl+C quit`}</Hint>
+            <Hint>{`  ·  ${panel ? "" : model.keyHints().map((k) => `${k.key} ${k.label} · `).join("")}${hub.several ? serverKey("next", "next server") + serverKey("all", hub.all ? "one" : "all") : ""}Ctrl+K switch · Ctrl+P people · F1 help · Ctrl+C quit`}</Hint>
           </Dim>
         </>
       }

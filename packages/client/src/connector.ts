@@ -157,7 +157,7 @@ export interface Command<State = unknown> {
    */
   plain?: boolean;
   /** A function key to suggest for it: F4 to F10 or F12. People's own keys come first. One with `sends` is only typed into the input. */
-  key?: Exclude<KeyName, "F1">;
+  key?: Exclude<KeyName, "F1" | "F2" | "F3">;
   /** Throw an Error to say it didn't work: its message is shown to who used it. */
   run(r: Run<State>): RunResult | string | void | Promise<RunResult | string | void>;
 }
