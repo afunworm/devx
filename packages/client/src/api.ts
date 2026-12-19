@@ -1,6 +1,7 @@
 // HTTP calls to the server.
 import fs from "node:fs";
 import { Readable } from "node:stream";
+import type { DetailKind, DetailRow } from "@devx/protocol";
 import type { BotMode,
   AdminUser,
   BotInfo,
@@ -115,6 +116,9 @@ export class Api {
   }
   conversations() {
     return this.call<{ conversations: Conversation[] }>("GET", "/api/conversations");
+  }
+  details(kind: DetailKind, name: string | number = "") {
+    return this.call<{ rows: DetailRow[] }>("GET", `/api/details/${kind}?name=${encodeURIComponent(name)}`);
   }
   channels() {
     return this.call<{ channels: ChannelInfo[] }>("GET", "/api/channels");

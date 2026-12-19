@@ -5,6 +5,7 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { DetailKind, DetailRow } from "@devx/protocol";
 import {
   schemeOf,
   type BotMode,
@@ -40,7 +41,7 @@ import type { Api, ApiError } from "./api.js";
 import { withoutMarks } from "./markdown.js";
 import { textRows, type Page } from "./page.js";
 import type { ConnState } from "./connection.js";
-import { formatTime, mentions, VIEWABLE, shortName } from "./format.js";
+import { detailText, formatTime, mentions, VIEWABLE, shortName } from "./format.js";
 import { resolve, pluginName, resolvePlugin, THINGS, usage } from "./commands.js";
 import { complete, type Suggestion } from "./complete.js";
 import { parseGiphy } from "./giphy.js";
@@ -97,6 +98,8 @@ export interface Results {
 /** What /servers works with (hub.ts). */
 export interface ServerBook {
   list(): { name: string; host: string; username?: string; signedIn: boolean; online: boolean; current: boolean; unread: number }[];
+  /** Empty: the one that's open. `api` null: signed out there. */
+  info(name: string): { name: string; serverUrl: string; username?: string; api: Api | null; state: string };
   open(name: string): void;
   /** Asks for the address if it's empty. */
   add(address: string): void;
@@ -459,7 +462,8 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
       threads: this.threads && this.threads.parent === home?.id ? this.threads.list : [],
       channels: this.channels ?? [],
       joined: this.convs.filter((c) => c.type === "channel").map((c) => ({ name: c.name!, hint: c.topic ?? "" })),
-      servers: /^\/servers?\s/i.test(text) ? this.deps.servers?.list().filter((s) => !s.current || /^\/\w+\s+(rename|login|remove|sync)\s/i.test(text)).map((s) => ({ name: s.name, hint: s.signedIn ? (s.username ?? "") : "signed out" })) : [],
+      groups: this.convs.filter((c) => c.type === "group" && !c.parentId).map((c) => c.name!),
+      servers: /^\/servers?\s/i.test(text) ? this.deps.servers?.list().filter((s) => !s.current || /^\/\w+\s+(info|rename|login|remove|sync)\s/i.test(text)).map((s) => ({ name: s.name, hint: s.signedIn ? (s.username ?? "") : "signed out" })) : [],
     });
   }
 
@@ -1728,6 +1732,83 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     if (!this.deps.send(msg)) this.say("Not connected", "error");
   }
 
+  /** /channels info, /users info and the like. */
+  private async details(what: string, typed: string, still: () => boolean): Promise<void> {
+    const { api } = this.deps;
+    const here = this.conversation();
+    const home = this.parent(here) ?? here;
+    const get = async (title: string, kind: DetailKind, name: string | number): Promise<void> => {
+      const { rows } = await this.during("Looking…", () => api.details(kind, name)).catch((err: Error) => {
+        throw err.message === "Not found" ? new Error("This server is too old for that: it needs /dev/x 1.6") : err;
+      });
+      this.show(detailText(rows), still, title);
+    };
+    const which = (example: string) => this.say(`Which one? Like: /${what}s info ${example}. /${what}s lists them`, "error");
+    const unknown = (text: string) => this.say(`${text}. See /${what}s`, "error");
+    switch (what) {
+      case "channel": {
+        if (!typed) return home?.type === "channel" ? get(this.label(home), "conversation", home.id) : which("#general");
+        const name = normalizeChannel(typed);
+        const found = this.convs.find((c) => c.type === "channel" && c.name === name) ?? (await api.channels()).channels.find((c) => c.name === name);
+        return found ? get(`#${name}`, "conversation", found.id) : unknown(`No channel #${name}`);
+      }
+      case "group": {
+        const found = typed ? this.convs.find((c) => c.type === "group" && !c.parentId && c.name?.toLowerCase() === typed.toLowerCase()) : home?.type === "group" ? home : undefined;
+        return found ? get(this.label(found), "conversation", found.id) : typed ? unknown(`You're in no private group ${typed}`) : which("website");
+      }
+      case "thread": {
+        if (!typed) return here?.parentId ? get(this.label(here), "conversation", here.id) : which("fix the backup");
+        if (!home || home.type === "dm") return this.say("Threads live in channels and groups. Open one first.", "error");
+        const { threads } = await api.threads(home.id);
+        const starts = threads.filter((t) => t.name.toLowerCase().startsWith(typed.toLowerCase()));
+        const found = threads.find((t) => t.name.toLowerCase() === typed.toLowerCase()) ?? (starts.length === 1 ? starts[0] : undefined);
+        return found ? get(found.name, "conversation", found.id) : starts.length ? this.say(`Which one? ${starts.slice(0, 5).map((t) => t.name).join(", ")}`, "error") : unknown(`No thread “${typed}” in ${this.label(home)}`);
+      }
+      case "user": {
+        const name = typed ? normalizeUsername(typed) : here?.type === "dm" ? (this.peer(here) ?? this.me) : this.me;
+        return get(name, "user", name);
+      }
+      case "bot": {
+        const some = home?.members.filter((u) => this.bots.has(u)) ?? [];
+        const name = typed ? normalizeUsername(typed) : some.length === 1 ? some[0]! : this.bots.size === 1 ? [...this.bots][0]! : "";
+        return !name ? which("helper") : this.bots.has(name) ? get(name, "user", name) : unknown(`No bot named ${name}`);
+      }
+      case "plugin":
+        return typed ? get(`Plugin ${typed.toLowerCase()}`, "plugin", typed.toLowerCase()) : which("dice");
+      case "connector": {
+        const name = typed.toLowerCase() || home?.connector?.name;
+        return name ? get(`Connector ${name}`, "connector", name) : which("email");
+      }
+      case "server":
+        return this.serverDetails(typed, still);
+    }
+  }
+
+  private async serverDetails(typed: string, still: () => boolean): Promise<void> {
+    const book = this.deps.servers;
+    if (typed && !book) return this.say("From here only the server you're on: /servers info", "error");
+    const { serverUrl, version } = this.deps;
+    const at = book?.info(typed) ?? { name: serverUrl ? new URL(serverUrl).host : "This server", serverUrl: serverUrl ?? "", username: this.me, api: this.deps.api, state: this.conn.state };
+    const client: DetailRow[] = [
+      { heading: "FROM HERE" },
+      ...(at.serverUrl ? [{ name: "connects to", text: at.serverUrl }] : []),
+      { name: "connection", text: at.state },
+      ...(at.username ? [{ name: "signed in as", text: at.username }] : []),
+      ...(version ? [{ name: "your client", text: version }] : []),
+    ];
+    if (!at.api) return this.show(detailText([...client, { name: "more", text: `sign in first: /servers login ${at.name}` }]), still, at.name);
+    const from = at.api;
+    const t0 = Date.now();
+    const { rows } = await this.during("Looking…", () =>
+      from.details("server").catch(async (err: Error): Promise<{ rows: DetailRow[] }> => {
+        if (err.message !== "Not found") throw err;
+        const i = await from.info(); // an older server
+        return { rows: [{ name: "version", text: `${i.version} (there's more to see from 1.6 on)` }, { name: "SSO", text: i.sso ? "yes" : "no" }, { name: "SSH", text: i.ssh ? `port ${i.ssh.port}` : "off" }, { name: "biggest file", text: `${Math.round(i.maxUploadBytes / 1048576)} MB` }] };
+      }),
+    );
+    this.show(detailText([...rows, ...client, { name: "answered in", text: `${Date.now() - t0} ms` }]), still, at.name);
+  }
+
   private async botList(): Promise<string> {
     if (!this.bots.size) return this.isAdmin ? "No bots yet. Make one with /bots create name" : "No bots yet. An admin can add one.";
     const dot = { online: "●", away: "◐", offline: "○" };
@@ -2149,6 +2230,8 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
             still,
           );
         }
+        case "thinginfo":
+          return await this.details(args[0] ?? "", args.slice(1).join(" "), still);
         case "groups": {
           const groups = this.convs.filter((x) => x.type === "group" && !x.parentId);
           if (!groups.length) return this.say("You're in no private groups yet. Start one: /groups create website @mary");

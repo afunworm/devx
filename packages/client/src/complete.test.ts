@@ -17,9 +17,9 @@ test("suggests commands, one line each, and stops when there is nothing left to 
   assert.deepEqual(ins("/mu"), ["/mute"]);
   assert.deepEqual(ins("/mute"), []);
   assert.deepEqual(ins("/user"), ["/users "]);
-  assert.deepEqual(ins("/users"), []); // nothing more for who isn't an admin
+  assert.deepEqual(ins("/users"), ["/users info "]); // the rest is for admins
   assert.deepEqual(ins("/channel"), ["/channels "]);
-  assert.deepEqual(ins("/channels"), ["/channels create ", "/channels join ", "/channels set "]); // spelled out: what can come after it
+  assert.deepEqual(ins("/channels"), ["/channels info ", "/channels create ", "/channels join ", "/channels set "]); // spelled out: what can come after it
   assert.deepEqual(ins("/channels join"), ["join #it", "join #ideas"]);
   assert.deepEqual(ins("/channels create"), []);
   assert.deepEqual(ins("/theme").slice(0, 2), ["/theme matrix", "/theme amber"]);
@@ -53,13 +53,13 @@ test("suggests what a command takes: people (online first), channels, options", 
   assert.deepEqual(ins("/join #i"), ["#it", "#ideas"]);
   assert.deepEqual(ins("/notify m"), ["mentions", "mute"]);
   assert.deepEqual(ins("/theme am"), ["amber"]);
-  assert.deepEqual(ins("/channels "), ["create ", "join ", "set "]);
+  assert.deepEqual(ins("/channels "), ["info ", "create ", "join ", "set "]);
   assert.deepEqual(ins("/channels join #i"), ["#it", "#ideas"]);
   assert.deepEqual(ins("/channels create #i"), []);
   assert.deepEqual(ins("/groups create web"), []);
   assert.deepEqual(ins("/groups create web @mo @"), ["@richard ", "@mary "]);
   assert.deepEqual(ins("/threads a"), ["archive"]);
-  assert.deepEqual(ins("/users "), []); // not an admin
+  assert.deepEqual(ins("/users "), ["info "]); // not an admin
   const admin = (text: string) => complete(text, { ...ctx, isAdmin: true }).items.map((i) => i.insert);
   assert.deepEqual(admin("/users re"), ["reset "]);
   assert.deepEqual(admin("/users reset ma"), ["@mary "]);

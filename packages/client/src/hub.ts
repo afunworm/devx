@@ -429,6 +429,10 @@ export class Hub extends EventEmitter<{ change: []; quit: [] }> {
   private readonly book: ServerBook = {
     list: () =>
       this.sessions.map((s) => ({ name: s.name, host: hostOf(s.serverUrl), username: s.username, signedIn: !!s.chat, online: s.chat?.conn.state === "online", current: s === this.active, unread: unreadIn(s) })),
+    info: (name) => {
+      const s = name ? this.find(name) : this.active!;
+      return { name: s.name, serverUrl: s.serverUrl, username: s.username, api: s.chat?.api ?? null, state: s.chat?.conn.state ?? "signed out" };
+    },
     open: (name) => this.activate(this.find(name)),
     add: (address) => this.openSignIn(address),
     login: (name) => this.openSignIn(name ? this.find(name).serverUrl : this.active!.serverUrl, false, true),

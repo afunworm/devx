@@ -32,8 +32,8 @@ export interface PageRow {
   heading?: boolean;
 }
 
-/** Section titles of our own lists, like ADMIN in /help. */
-export const isHeading = (line: string): boolean => /^[A-Z][A-Z ,]+(, like .*)?$/.test(line);
+/** Section titles of our own lists, like ADMIN in /help, or IN #support in /connectors info. */
+export const isHeading = (line: string): boolean => /^([A-Z][A-Z ,]+(, like .*)?|IN [#◆].*)$/.test(line);
 
 /** Text as rows that fit. Columns stay, and every piece of a link that's cut opens all of it. */
 export function textRows({ text, answer, links }: PageText, width: number): PageRow[] {

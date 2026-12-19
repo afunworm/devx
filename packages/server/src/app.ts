@@ -5,6 +5,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { WebSocketServer, WebSocket } from "ws";
+import { detailKinds, type DetailRow } from "@devx/protocol";
 import {
   CHANNEL_RE,
   formatBytes,
@@ -58,6 +59,7 @@ import { Installed } from "./installed.js";
 import { newKeyId, secretOf } from "./key.js";
 import { type Answer, PluginError, PluginHost, cleanLine, postedBody, postedLinks, PLUGIN_NAME_RE, type PluginLimits, pluginUrl, THING_RE, type PluginUser } from "./plugins.js";
 import { fingerprintOf, parsePublicKey } from "./sshkeys.js";
+import { bytes, Details, span } from "./details.js";
 import { Settings } from "./settings.js";
 import { SsoBroker, SsoError } from "./sso.js";
 import { StoreError, type AuthedDevice, type Store } from "./store.js";
@@ -485,6 +487,48 @@ export function createApp(
   /** /ssh: codes by their hash, in memory only. One for each person; it ends with the sign-in of the device that asked for it. */
   const sshCodes = new Map<string, { userId: number; deviceId: number; ssoVerified: boolean; expires: number }>();
 
+  const hostFingerprint = (): string | null => {
+    try {
+      return fingerprintOf(Buffer.from(String(store.getSetting("ssh-host-pub")).split(" ")[1]!, "base64"));
+    } catch {
+      return null; // the SSH server didn't start
+    }
+  };
+
+  const details = new Details({
+    store,
+    connectors,
+    plugins,
+    presenceOf,
+    dataDir: cfg.dataDir,
+    server: (admin) => [
+      { name: "version", text: cfg.version },
+      { name: "running for", text: span(process.uptime() * 1000) },
+      { name: "address", text: cfg.publicUrl ?? "not set (public-url)" },
+      { name: "signing in", text: sso ? `password or SSO, ${cfg.defaultLogin === "sso" ? "SSO" : "password"} first` : "password" },
+      { name: "SSH", text: cfg.sshPort ? [`port ${cfg.sshPort}`, hostFingerprint()].filter(Boolean).join(", ") : "off" },
+      { name: "biggest file", text: bytes(cfg.maxUploadBytes) },
+      { name: "files are kept", text: cfg.fileRetentionDays ? `${cfg.fileRetentionDays} days` : "forever" },
+      { name: "GIF search", text: giphy ? "on" : "off" },
+      ...(admin
+        ? [
+            ...(cfg.oidc ? [{ name: "SSO provider", text: cfg.oidc.issuer }] : []),
+            { name: "GitHub plugins", text: cfg.pluginRunner ? "possible" : "not set up" },
+            { name: "/export", text: cfg.allowExport ? "allowed" : "turned off" },
+          ]
+        : []),
+    ],
+  });
+
+  async function detailsRoute(auth: AuthedDevice, kind: string, name: string): Promise<DetailRow[]> {
+    const me = auth.user;
+    if ((kind === "plugin" || kind === "connector") && !me.isAdmin) throw new HttpError(403, `Only admins can see ${kind}s`);
+    if (kind === "server") return details.server(me);
+    const rows = kind === "conversation" ? details.conversation(Number(name), me) : kind === "user" ? details.user(name, me) : kind === "plugin" ? await details.plugin(name, pluginUser(auth)) : details.connector(name, me);
+    if (!rows) throw new HttpError(404, kind === "conversation" ? "No such conversation" : `No ${kind} named ${name.slice(0, 40)}`);
+    return rows;
+  }
+
   function makeSshCode(req: http.IncomingMessage, auth: AuthedDevice): SshCode {
     if (!cfg.sshPort) throw new HttpError(409, "SSH is turned off on this server (SSH_PORT)");
     // Or a borrowed machine could go on signing in after you left.
@@ -492,14 +536,8 @@ export function createApp(
     for (const [k, c] of sshCodes) if (c.userId === auth.user.id || c.expires < Date.now()) sshCodes.delete(k);
     const code = newInviteCode(2);
     sshCodes.set(sha256(normalizeInvite(code)), { userId: auth.user.id, deviceId: auth.deviceId, ssoVerified: auth.ssoVerified, expires: Date.now() + SSH_CODE_MINUTES * 60_000 });
-    let fingerprint: string | null = null;
-    try {
-      fingerprint = fingerprintOf(Buffer.from(String(store.getSetting("ssh-host-pub")).split(" ")[1]!, "base64"));
-    } catch {
-      /* the SSH server didn't start */
-    }
     log(`ssh code: for ${auth.user.username}`);
-    return { code, minutes: SSH_CODE_MINUTES, command: `ssh -p ${cfg.sshPort} ${new URL(cfg.publicUrl ?? baseFrom(req.headers.host)).hostname}`, fingerprint };
+    return { code, minutes: SSH_CODE_MINUTES, command: `ssh -p ${cfg.sshPort} ${new URL(cfg.publicUrl ?? baseFrom(req.headers.host)).hostname}`, fingerprint: hostFingerprint() };
   }
 
   async function useSshCode(req: http.IncomingMessage): Promise<LoginResponse> {
@@ -1342,6 +1380,7 @@ export function createApp(
     }
     if (method === "POST" && p === "/api/commands/run") return send(res, 200, await runCommand(req, auth));
     if (method === "POST" && p === "/api/commands/post") return send(res, 200, await postAnswer(req, auth));
+    if (method === "GET" && (m = /^\/api\/details\/([a-z]+)$/.exec(p)) && (detailKinds as readonly string[]).includes(m[1]!)) return send(res, 200, { rows: await detailsRoute(auth, m[1]!, url.searchParams.get("name") ?? "") });
     if (method === "GET" && p === "/api/channels") return send(res, 200, { channels: store.listChannels(me.id).filter((c) => !me.bot || c.joined).map((c) => ({ ...c, online: store.memberIds(c.id).filter((id) => presenceOf(id) !== "offline").length })) });
     if (method === "GET" && p === "/api/users") return send(res, 200, { users: presenceList(me) });
     if (method === "GET" && p === "/api/gifs") {

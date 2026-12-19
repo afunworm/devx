@@ -41,6 +41,8 @@ export interface CompletionContext {
   channels: { name: string; hint: string }[];
   /** Those I'm in. */
   joined?: { name: string; hint: string }[];
+  /** My private groups. */
+  groups?: string[];
 }
 
 /** Which list each command's first argument (or every one) comes from. */
@@ -180,6 +182,7 @@ export function complete(text: string, ctx: CompletionContext): { word: string; 
     if (from === "plugins") return found((ctx.pluginList ?? []).filter((p) => p.name.startsWith(word.toLowerCase())).map((p) => ({ insert: ["address", "rename", "allow-links"].includes(args[1]!.toLowerCase()) ? `${p.name} ` : p.name, label: p.name, hint: p.hint })));
     if (from === "servers") return found((ctx.servers ?? []).filter((s) => s.name.startsWith(word.toLowerCase())).map((s) => ({ insert: args[1]!.toLowerCase() === "rename" ? `${s.name} ` : s.name, label: s.name, hint: s.hint })));
     if (from === "channels") return complete(`/join ${word}`, ctx);
+    if (from === "groups") return found((ctx.groups ?? []).filter((g) => g.toLowerCase().startsWith(word.toLowerCase())).map((g) => ({ insert: g, label: g, hint: "" })));
     if (from === "allchannels") return complete(`/join ${word}`, { ...ctx, channels: [...(ctx.joined ?? []), ...ctx.channels] });
     if (from === "threads") return complete(`/thread ${word}`, ctx);
     return found(people(ctx.users.filter((u) => !!u.bot === (from === "bots")).map((u) => u.username), word.replace(/^@/, "")));

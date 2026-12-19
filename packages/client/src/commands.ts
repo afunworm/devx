@@ -14,7 +14,7 @@ export interface Action {
   /** Works, but isn't shown: there's a better way now. */
   hidden?: boolean;
   /** What to suggest after it. */
-  from?: "channels" | "allchannels" | "threads" | "users" | "bots" | "people" | "servers" | "settings" | "plugins" | "serversettings" | "connectors" | "connectorchannels" | "themes";
+  from?: "channels" | "allchannels" | "groups" | "threads" | "users" | "bots" | "people" | "servers" | "settings" | "plugins" | "serversettings" | "connectors" | "connectorchannels" | "themes";
   /** The command (and its first word) that carries it out in ChatModel. */
   runs: [string, string?];
 }
@@ -32,6 +32,7 @@ export const THINGS: Record<string, Thing> = {
     about: "list them",
     runs: ["channels"],
     actions: [
+      { name: "info", example: "#name", optional: true, hint: "all about it, or the open one", from: "allchannels", runs: ["thinginfo", "channel"] },
       { name: "create", example: "#name", hint: "new public channel", runs: ["join"] },
       { name: "join", example: "#name", hint: "join it", from: "channels", runs: ["join"] },
       { name: "clear", example: "#name", hint: "delete everything in it; asks first", admin: true, from: "allchannels", runs: ["clearchannel"] },
@@ -42,6 +43,7 @@ export const THINGS: Record<string, Thing> = {
     about: "your private groups",
     runs: ["groups"],
     actions: [
+      { name: "info", example: "name", optional: true, hint: "all about it, or the open one", from: "groups", runs: ["thinginfo", "group"] },
       { name: "create", example: "name @user", hint: "new private group", from: "people", runs: ["new"] },
       { name: "set", example: "bots all", optional: true, hint: "what bots read, how replies work", from: "settings", runs: ["set"] },
     ],
@@ -50,6 +52,7 @@ export const THINGS: Record<string, Thing> = {
     about: "of this channel or group",
     runs: ["threads"],
     actions: [
+      { name: "info", example: "name", optional: true, hint: "all about it, or the open one", from: "threads", runs: ["thinginfo", "thread"] },
       { name: "create", example: "name", hint: "start one here", runs: ["thread"] },
       { name: "open", example: "name", hint: "also an archived one", from: "threads", runs: ["openthread"] },
       { name: "archive", hint: "done with the open one", runs: ["archive"] },
@@ -59,6 +62,7 @@ export const THINGS: Record<string, Thing> = {
     about: "everyone, and who's online",
     runs: ["users"],
     actions: [
+      { name: "info", example: "mary", optional: true, hint: "all about them, or you", from: "users", runs: ["thinginfo", "user"] },
       { name: "create", example: "mary", hint: "new account and invite code", admin: true, runs: ["user", "add"] },
       { name: "reset", example: "mary", hint: "lost laptop: cut off all access", admin: true, from: "users", runs: ["user", "reset"] },
       { name: "signout", example: "mary", hint: "sign out their devices", admin: true, from: "users", runs: ["user", "signout"] },
@@ -71,6 +75,7 @@ export const THINGS: Record<string, Thing> = {
     about: "every bot",
     runs: ["bot", "list"],
     actions: [
+      { name: "info", example: "helper", optional: true, hint: "what it reads, and more", from: "bots", runs: ["thinginfo", "bot"] },
       { name: "remove", example: "helper", hint: "take it out of here", from: "bots", runs: ["bot", "remove"] },
       { name: "create", example: "helper", hint: "new bot; shows its token", admin: true, runs: ["bot", "add"] },
       { name: "all", example: "helper", hint: "reads everything, no @ needed", admin: true, hidden: true, from: "bots", runs: ["bot", "all"] },
@@ -85,6 +90,7 @@ export const THINGS: Record<string, Thing> = {
     admin: true,
     runs: ["plugin", "list"],
     actions: [
+      { name: "info", example: "dice", optional: true, hint: "all about it", admin: true, from: "plugins", runs: ["thinginfo", "plugin"] },
       { name: "connect", example: "dice http://dice:8080", hint: "a running app; shows its secret", admin: true, runs: ["plugin", "add"] },
       { name: "install", example: "https://github.com/someone/weather", hint: "from GitHub; asks first", admin: true, runs: ["plugin", "install"] },
       { name: "refresh", example: "dice", hint: "ask it for its commands again", admin: true, from: "plugins", runs: ["plugin", "check"] },
@@ -114,6 +120,7 @@ export const THINGS: Record<string, Thing> = {
     admin: true,
     runs: ["connector", "list"],
     actions: [
+      { name: "info", example: "email", optional: true, hint: "all about it", admin: true, from: "connectors", runs: ["thinginfo", "connector"] },
       { name: "create", example: "helpdesk", hint: "for your own program; shows its token", admin: true, runs: ["connector", "create"] },
       { name: "attach", example: "email #support", hint: "give it a channel", admin: true, from: "connectors", runs: ["connector", "attach"] },
       { name: "setup", example: "#support", optional: true, hint: "how to, step by step", admin: true, from: "connectorchannels", runs: ["connector", "setup"] },
@@ -149,6 +156,7 @@ export const THINGS: Record<string, Thing> = {
     about: "your servers",
     runs: ["servers"],
     actions: [
+      { name: "info", example: "host", optional: true, hint: "all about it, or this one", from: "servers", runs: ["thinginfo", "server"] },
       { name: "add", example: "address", optional: true, hint: "sign in to another one", runs: ["server", "add"] },
       { name: "open", example: "host", hint: "go to it (F2: the next one)", from: "servers", runs: ["server", "open"] },
       { name: "rename", example: "host work", hint: "what you call it", from: "servers", runs: ["server", "rename"] },
@@ -166,7 +174,7 @@ export const THINGS: Record<string, Thing> = {
 export const BUILT_IN: ReadonlySet<string> = new Set([
   ...Object.keys(THINGS),
   ...Object.keys(THINGS).map((t) => t.slice(0, -1)),
-  ...("q quit exit help ssh export changelog clear dm msg theme themes create join j open next openthread clearchannel archive new invite add edit delete del set leave part rename topic mute unmute notify " +
+  ...("q quit exit help ssh export changelog clear dm msg theme themes create join j open next openthread clearchannel thinginfo archive new invite add edit delete del set leave part rename topic mute unmute notify " +
     "who members people online gif giphy upload up paste view img search find s logout post more team yes").split(" "),
 ]);
 
@@ -221,7 +229,7 @@ export function resolve(line: Line, admin: boolean): Line | { answer: string; er
   const tail = line.rest.slice(first.length).trim();
   // One thing or several, people type both. "/thread name", "/group name", "/user" and "/bot" meant something before.
   const plural = `${cmd}s`;
-  if (isThing(plural) && (cmd === "channel" || cmd === "server" || cmd === "plugin" || cmd === "setting" || cmd === "connector" || (first === "create" && tail) || (cmd === "group" && first === "set" && /^((bots|replies)\b|$)/i.test(tail)) || (cmd === "thread" && ((first === "open" && tail) || (first === "archive" && /^(next)?$/i.test(tail)))) || (cmd === "theme" && THINGS.themes!.actions.some((a) => a.name === first)))) cmd = plural;
+  if (isThing(plural) && (cmd === "channel" || cmd === "server" || cmd === "plugin" || cmd === "setting" || cmd === "connector" || (first === "create" && tail) || (first === "info" && (cmd === "user" || cmd === "bot" || ((cmd === "group" || cmd === "thread") && !tail))) || (cmd === "group" && first === "set" && /^((bots|replies)\b|$)/i.test(tail)) || (cmd === "thread" && ((first === "open" && tail) || (first === "archive" && /^(next)?$/i.test(tail)))) || (cmd === "theme" && THINGS.themes!.actions.some((a) => a.name === first)))) cmd = plural;
   if (!isThing(cmd)) return line;
 
   const to = ([c, word]: [string, string?], rest: string): Line => {

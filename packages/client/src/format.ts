@@ -1,4 +1,5 @@
 // Small display helpers for the TUI.
+import type { DetailRow } from "@devx/protocol";
 import { schemeOf, type Message } from "@devx/protocol";
 
 const COMMAND_RE =
@@ -55,6 +56,29 @@ export function formatTime(iso: string, now = new Date()): string {
   const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   if (d.toDateString() === now.toDateString()) return hm;
   return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${hm}`;
+}
+
+/** "2026-12-19 10:02 (3 days ago)", for where the time is the point. */
+export function fullTime(iso: string, now = Date.now()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const two = (n: number) => String(n).padStart(2, "0");
+  const min = Math.trunc((now - d.getTime()) / 60_000);
+  const [n, what] = Math.abs(min) < 60 ? [min, "minute"] : Math.abs(min) < 48 * 60 ? [Math.trunc(min / 60), "hour"] : [Math.trunc(min / 1440), "day"];
+  const some = `${Math.abs(n)} ${what}${Math.abs(n) === 1 ? "" : "s"}`;
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())} (${n === 0 ? "now" : n < 0 ? `in ${some}` : `${some} ago`})`;
+}
+
+/** Names and values in two columns, under their headings. */
+export function detailText(rows: readonly DetailRow[]): string {
+  const width = Math.min(18, Math.max(0, ...rows.map((r) => ("name" in r ? displayWidth(r.name) : 0))));
+  return rows
+    .flatMap((r, i) => {
+      if ("heading" in r) return [...(i ? [""] : []), r.heading];
+      const value = [r.text, r.at && fullTime(r.at)].filter(Boolean).join(" · ");
+      return [`  ${r.name}${" ".repeat(Math.max(0, width - displayWidth(r.name)))}  ${value}`];
+    })
+    .join("\n");
 }
 
 /** Terminal columns a string takes (wide characters and most emoji take two). */

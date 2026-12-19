@@ -142,6 +142,45 @@ test("commands become protocol messages", async () => {
   assert.match(model.notices.get(5)!.at(-1)!.text, /Unknown command/);
 });
 
+test("info: which one is meant, on a page; an older server", async () => {
+  const asked: string[] = [];
+  let old = false;
+  const api = {
+    history: async () => ({ messages: [], more: false }),
+    channels: async () => ({ channels: [{ id: 9, name: "ops", topic: null, members: 1, joined: false }] }),
+    threads: async () => ({ threads: [{ id: 4, name: "fix NVR", archived: true, members: [], messages: 1, lastMessageAt: null, joined: false }] }),
+    info: async () => ({ ok: true, protocol: 2, version: "1.0.0", sso: false, ssh: null, maxUploadBytes: 1048576 }),
+    details: async (kind: string, name: string | number = "") => {
+      asked.push(`${kind} ${name}`.trim());
+      if (old) throw new Error("Not found");
+      return { rows: [{ name: "topic", text: "servers" }, { heading: "PEOPLE" }, { name: "first", at: "2026-01-02T10:00:00.000Z" }] };
+    },
+  } as unknown as Api;
+  const m = new ChatModel({ api, send: () => true, notify: () => {}, localFiles: false, clipboard: false });
+  m.handleServer({
+    type: "hello", protocol: 2, user: { id: 1, username: "bryan", isAdmin: true },
+    conversations: [conv(1, { name: "general", members: ["bryan", "helper"] }), conv(2, { type: "group", name: "Web site" }), conv(3, { type: "dm", name: null, members: ["bryan", "mary"] }), conv(5, { type: "group", name: "old pc", parentId: 1 })],
+    users: [{ username: "helper", presence: "online", bot: true }, { username: "mary", presence: "online" }],
+  });
+  const at = async (id: number, line: string) => {
+    m.open(id);
+    await tick();
+    await m.submit(line);
+    return asked.splice(0).join();
+  };
+  assert.equal(await at(1, "/channels info"), "conversation 1");
+  assert.deepEqual([m.page!.title, (m.page as { text: string }).text.split("\n").slice(0, 3)], ["#general", ["  topic  servers", "", "PEOPLE"]]);
+  assert.match((m.page as { text: string }).text, /first +2026-01-02 .* days ago\)/);
+  assert.deepEqual([await at(1, "/channel info #ops"), await at(5, "/channels info"), await at(2, "/group info"), await at(1, "/groups info web site"), await at(5, "/thread info"), await at(1, "/threads info fix")], ["conversation 9", "conversation 1", "conversation 2", "conversation 2", "conversation 5", "conversation 4"]);
+  assert.deepEqual([await at(1, "/users info"), await at(3, "/user info"), await at(1, "/users info @Mary"), await at(1, "/bot info"), await at(1, "/plugins info Dice"), await at(1, "/connectors info email"), await at(1, "/servers info")], ["user bryan", "user mary", "user mary", "user helper", "plugin dice", "connector email", "server"]);
+  for (const line of ["/channels info nope", "/groups info", "/groups info nope", "/threads info nope", "/bots info mary", "/plugins info", "/connectors info", "/servers info other"]) assert.equal(await at(1, line), "", line);
+  old = true;
+  await at(1, "/channels info");
+  assert.match(allNotes(m, 1), /too old for that: it needs \/dev\/x 1\.6/);
+  await at(1, "/servers info");
+  assert.match((m.page as { text: string }).text, /version +1\.0\.0 /);
+});
+
 test("typing indicator expires", () => {
   let now = 1000;
   const { model } = setup();
@@ -455,7 +494,7 @@ test("/bot: token shown once, risky changes confirmed, where they were asked; a 
   assert.deepEqual(calls, []);
   await p.submit("/bot remove helper");
   assert.deepEqual(calls, ["remove helper 1"]);
-  assert.deepEqual(p.suggest("/bots ").items.map((i) => i.label), ["remove"]);
+  assert.deepEqual(p.suggest("/bots ").items.map((i) => i.label), ["info", "remove"]);
   assert.deepEqual(p.suggest("/bot remove ").items.map((i) => i.insert), ["@helper "]);
 
   const items: Item[] = [{ kind: "msg", key: "a", m: msg(1, "helper", "hi") }];
@@ -620,7 +659,7 @@ test("/servers: lists, goes to, adds and names; only where there can be several"
   for (const line of ["/servers open b.internal", "/server add chat.example.com", "/servers add", "/servers login", "/servers rename b.internal home", "/servers remove b.internal", "/servers open down"]) await m.submit(line);
   assert.deepEqual(did, ["open b.internal", "add chat.example.com", "add ", "login ", "rename b.internal home", "remove b.internal", "open down"]);
   assert.match(allNotes(m), /doesn't know the server down/);
-  assert.deepEqual(m.suggest("/servers ").items.map((i) => i.label), ["add", "open", "rename", "login", "sync", "remove"]);
+  assert.deepEqual(m.suggest("/servers ").items.map((i) => i.label), ["info", "add", "open", "rename", "login", "sync", "remove"]);
   assert.deepEqual(m.suggest("/servers open ").items.map((i) => i.insert), ["b.internal", "c.internal"]);
   assert.deepEqual(m.suggest("/servers rename w").items.map((i) => i.insert), ["work "]);
   await m.submit("/theme amber"); // stays on this device

@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.6.0 (2026-12-19)
+
+- **`info` for everything:** `/channels info`, `/groups info`, `/threads info`, `/users info`, `/bots info` and `/servers info`, and for admins `/plugins info` and `/connectors info`. Who's in it and who's here, how much was written and when, files, bots, where an email goes, what a plugin may do, how full the server is, and more. With a name after it, or without one for what's open.
+- You only see what you could find out anyway: nothing about private groups you're not in, and only you and admins see when somebody last signed in.
+
 ## 1.5.0 (2026-12-19)
 
 - **`/settings` is a panel now**, for everyone: your theme and notifications, the channel's topic and bots, and for admins the server, connectors and plugins. Arrow keys to move, Space or ←→ to choose, Enter to type, Ctrl+S to save everything together. In the web app it's a form.

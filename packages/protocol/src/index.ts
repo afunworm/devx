@@ -714,6 +714,11 @@ export interface ServerInfo {
   maxUploadBytes: number;
 }
 
+/** What /channels info and the like show. `at`: a time, after the text. */
+export type DetailRow = { heading: string } | { name: string; text?: string; at?: string };
+export const detailKinds = ["conversation", "user", "plugin", "connector", "server"] as const;
+export type DetailKind = (typeof detailKinds)[number];
+
 export interface ErrorResponse {
   error: string;
 }
