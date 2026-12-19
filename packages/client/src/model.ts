@@ -620,7 +620,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
   private connectorRows(here: boolean): [string, string][] {
     const k = this.connector;
     if (!k) return [];
-    return [...(k.thread ? [] : [["/open 2", "open what came in from outside"] as [string, string]]), ...(k.thread || !here ? [["/team text", "only for the people here"] as [string, string]] : []), ...(here ? this.hereCommands() : k.commands).map((c): [string, string] => [`/${c.name}${c.example ? ` ${c.example}` : ""}`, c.hint]), ...(k.thread || !here ? [["/archive", "done, until they write again"] as [string, string]] : [])];
+    return [...(k.thread ? [] : [["/open 2", "open what came in from outside"] as [string, string]]), ["/next", "open the next unread one"] as [string, string], ...(k.thread || !here ? [["/team text", "only for the people here"] as [string, string]] : []), ...(here ? this.hereCommands() : k.commands).map((c): [string, string] => [`/${c.name}${c.example ? ` ${c.example}` : ""}`, c.hint]), ...(k.thread || !here ? [["/archive", "done, until they write again"] as [string, string]] : [])];
   }
 
   private connectorHelp(): (string | [string, string])[] {
@@ -1983,6 +1983,19 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
             return this.say(rest && this.pickable("open").length ? `There's no number ${rest} here. Type /open and a space to see the numbers; PgUp loads older messages.` : `Nothing came in from outside in ${this.label(from ?? conv)}. /threads lists its threads`, "error");
           }
           return await this.openThread(line.threadId!);
+        }
+        case "next": {
+          const home = this.openHome();
+          if (!home || !this.connector) return this.say("/next is for channels where email or another chat comes in", "error");
+          if (rest) return this.say("Usage: /next. A certain one: /open 2", "error");
+          const { threads } = await this.deps.api.threads(home.id);
+          if (!still()) return;
+          // The list has pinned ones first, then the newest. Not followed: nobody opened it here for me yet.
+          const unread = threads.filter((t) => !t.archived && t.id !== this.current && t.messages > 0 && (this.conversation(t.id) ? this.conversation(t.id)!.unread > 0 : t.incoming !== false && !t.joined));
+          const next = unread.find((t) => !t.assignee || t.assignee === this.me);
+          if (!next) return this.say(`Nothing unread in ${this.label(home)}${unread.length ? `, except ${unread.length} assigned to others: /threads` : ""}.`);
+          if (this.conversation(next.id)) return this.open(next.id);
+          return this.sendOrSay({ type: "thread", conversationId: home.id, name: next.name });
         }
         case "openthread": {
           const conv = needConv();

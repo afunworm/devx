@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.3.0 (2026-12-19)
+
+- **`/next`** opens the next email you haven't read, also from within another one, so you can go through them: `/reply`, `/archive`, `/next`. Pinned ones come first, then the newest. It skips what's archived or assigned to someone else. It works for every connector.
+
 ## 1.2.0 (2026-12-19)
 
 - **`/connectors setup #channel`** shows how to set up email, step by step, over the whole window: what to click at Microsoft, Google or another provider, commands to copy with your own values in them, and what to do when something doesn't work. It comes back after each command, and says at the top what's missing or wrong.

@@ -902,3 +902,49 @@ test("guides: the one for this channel's settings, filled in, without secrets or
     await s.stop();
   }
 });
+
+test("/next: through what's unread, with a real client; not what's archived, assigned to others or only sent", async () => {
+  const s = await setup();
+  const { Api, ChatModel } = await import("devx/web");
+  let c: ReturnType<typeof connect> | undefined;
+  try {
+    await s.api("PUT", "", DESCRIBE);
+    await s.attach(s.support);
+    const post = async (n: string, more: object = {}, thread: object = {}) => (await s.jane(`m-${n}`, n, { thread: { ref: n, title: n, ...thread }, ...more })).body.thread as number;
+    await post("first");
+    await post("second");
+    await post("toms", {}, { assignee: "al" });
+    await post("sent", { how: "out" });
+    s.store.setArchived(await post("done"), true);
+    await post("important", {}, { pinned: true });
+    await post("third");
+    const live = (c = connect(s.base, s.marys)); // only now, so that it starts with all of this
+    const m = new ChatModel({ api: new Api(s.base, s.marys), send: (x: object) => (live.send(x), true), notify: () => {}, localFiles: false, clipboard: false });
+    const hello = await live.next("hello");
+    m.handleServer(hello);
+    live.ws.on("message", (d) => m.handleServer(JSON.parse(String(d))));
+    m.open(s.support);
+    const name = () => m.conversation()!.name;
+    const seen: (string | null)[] = [];
+    for (let i = 0; i < 4; i++) {
+      const was = name();
+      await m.submit("/next");
+      await until(`the next one after ${seen.join()}`, () => name() !== was);
+      seen.push(name());
+    }
+    assert.deepEqual(seen, ["important", "third", "second", "first"]);
+    await m.submit("/next");
+    assert.equal(name(), "first");
+    assert.match((m.notices.get(m.current!) ?? []).map((n) => n.text).join(), /Nothing unread in #support, except 1 assigned to others/);
+    await s.jane("m-again", "and?", { thread: { ref: "second" } });
+    await until("it's unread", () => m.convs.some((x) => x.name === "second" && x.unread > 0));
+    await m.submit("/next");
+    assert.equal(name(), "second");
+    m.open(s.store.getChannelByName("general")!);
+    await m.submit("/next");
+    assert.match((m.notices.get(m.current!) ?? []).map((n) => n.text).join(), /is for channels where/);
+  } finally {
+    c?.ws.close();
+    await s.stop();
+  }
+});

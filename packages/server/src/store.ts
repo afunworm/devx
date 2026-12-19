@@ -1158,17 +1158,19 @@ export class Store {
       .prepare(
         `SELECT c.id, c.name, c.archived_at IS NOT NULL AS archived, COUNT(x.id) AS messages, MAX(x.created_at) AS lastMessageAt,
                 EXISTS (SELECT 1 FROM members m WHERE m.conversation_id = c.id AND m.user_id = ?) AS joined,
-                (SELECT json_group_array(u.username) FROM members m JOIN users u ON u.id = m.user_id WHERE m.conversation_id = c.id) AS members, ct.pinned, au.username AS assignee
+                (SELECT json_group_array(u.username) FROM members m JOIN users u ON u.id = m.user_id WHERE m.conversation_id = c.id) AS members, ct.pinned, au.username AS assignee,
+                ct.conversation_id IS NOT NULL AND EXISTS (SELECT 1 FROM messages i WHERE i.conversation_id = c.id AND i.kind <> 'system' AND i.outside IS NOT NULL AND json_extract(i.outside, '$.how') IS NULL) AS incoming
          FROM conversations c LEFT JOIN messages x ON x.conversation_id = c.id AND x.kind <> 'system'
          LEFT JOIN connector_threads ct ON ct.conversation_id = c.id LEFT JOIN users au ON au.id = ct.assignee_id
          WHERE c.parent_id = ? GROUP BY c.id ORDER BY archived, COALESCE(ct.pinned, 0) DESC, COALESCE(lastMessageAt, c.created_at) DESC`,
       )
-      .all(userId, parentId) as (Omit<ThreadInfo, "archived" | "joined" | "members" | "pinned" | "assignee"> & { archived: number; joined: number; members: string; pinned: number | null; assignee: string | null })[];
-    return rows.map(({ pinned, assignee, ...r }) => ({
+      .all(userId, parentId) as (Omit<ThreadInfo, "archived" | "joined" | "members" | "pinned" | "assignee" | "incoming"> & { incoming: number; archived: number; joined: number; members: string; pinned: number | null; assignee: string | null })[];
+    return rows.map(({ pinned, assignee, incoming, ...r }) => ({
       ...r,
       archived: r.archived === 1,
       joined: r.joined === 1,
       members: (JSON.parse(r.members) as string[]).sort(),
+      incoming: incoming === 1,
       ...(pinned ? { pinned: true } : {}),
       ...(assignee ? { assignee } : {}),
     }));

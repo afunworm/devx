@@ -335,6 +335,7 @@ Above each email you see its subject, the sender with their address, when it cam
 | | |
 |---|---|
 | `/open` | the newest conversation |
+| `/next` | the next one you haven't read: pinned ones first, then the newest. Skips what's archived or assigned to someone else |
 | `/reply text`, `/replyall text` | answer the sender, or everyone. The line at the bottom shows the addresses |
 | `/upload`, then `/replyfile text` | answer with the file you uploaded last in this thread |
 | `/compose jane@acme.com Subject \| Text` | a new email, in the channel. More addresses with commas |

@@ -484,6 +484,8 @@ export interface ThreadInfo {
   messages: number;
   lastMessageAt: string | null;
   joined: boolean;
+  /** Someone outside wrote in it. Not from servers before 1.3. */
+  incoming?: boolean;
   /** Only in a connector's channel. */
   assignee?: string;
   pinned?: boolean;

@@ -165,7 +165,7 @@ export const THINGS: Record<string, Thing> = {
 export const BUILT_IN: ReadonlySet<string> = new Set([
   ...Object.keys(THINGS),
   ...Object.keys(THINGS).map((t) => t.slice(0, -1)),
-  ...("q quit exit help ssh export changelog clear dm msg theme themes create join j open openthread clearchannel archive new invite add edit delete del set leave part rename topic mute unmute notify " +
+  ...("q quit exit help ssh export changelog clear dm msg theme themes create join j open next openthread clearchannel archive new invite add edit delete del set leave part rename topic mute unmute notify " +
     "who members people online gif giphy upload up paste view img search find s logout post more team yes").split(" "),
 ]);
 
