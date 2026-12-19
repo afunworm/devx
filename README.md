@@ -63,7 +63,7 @@ In Pangolin, on the site whose connector runs on this server, create **one priva
 
 | Field | Value |
 |---|---|
-| Destination | `10.88.99.99` (the container's fixed IP, set in `docker-compose.yml`) |
+| Destination | `10.88.88.88` (the container's fixed IP; another one: `DEVX_IP` and `DEVX_SUBNET` in the environment) |
 | Alias | `devx.internal` |
 | TCP ports | `80` and `1122` only |
 | UDP | blocked |
@@ -115,7 +115,7 @@ It makes them an admin with a new invite code, signs out their devices and remov
 
 Everything comes over, once: accounts, passwords, messages, files, settings, bots, plugins, connectors and the SSH host key. The same works from one /dev/x server to another.
 
-1. Update the old server to devchat 2.18 or newer, and start the new one. They can run on the same machine: /dev/x has its own IP, network and container names. It needs its own resource in Pangolin.
+1. Update the old server to devchat 2.18 or newer, and start the new one. To run both on the same machine, give /dev/x another address than devchat's `10.88.88.88`: `DEVX_IP=10.88.99.99` and `DEVX_SUBNET=10.88.99.0/24` in its environment. It needs its own resource in Pangolin.
 2. In the old chat, an admin sends `/export yes`. It shows a code. From then on that server is read-only.
 3. On your computer: `devx`, then the new server's address, its setup code, the old server's address, and the code from step 2.
 

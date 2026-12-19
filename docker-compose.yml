@@ -1,8 +1,8 @@
 # /dev/x server. People reach it only through one Pangolin private resource:
-#   destination 10.88.99.99   alias devx.internal   TCP 80 (web + chat) and 1122 (SSH mode)
+#   destination 10.88.88.88   alias devx.internal   TCP 80 (web + chat) and 1122 (SSH mode)
 # The container has its own fixed IP so it can use port 80 without clashing with the host's port 80.
 # The connector (Newt / pangolin-site) must run on the host, which can reach container IPs.
-# No ports are published on the host. To check from the host: curl http://10.88.99.99/health
+# No ports are published on the host. To check from the host: curl http://10.88.88.88/health
 #
 # This file has everything, and no network of anyone else. To also reach containers there by name (a plugin, the SSO server), use
 # docker-compose-pangolin.yml or docker-compose-dokploy.yml instead of it: each is this file plus one network. Settings belong here.
@@ -18,7 +18,7 @@ networks:
  devx:
   ipam:
    config:
-    - subnet: 10.88.99.0/24
+    - subnet: ${DEVX_SUBNET:-10.88.88.0/24}
  plugin_internet:
 
 services:
@@ -26,7 +26,7 @@ services:
   container_name: devx_server
   networks:
    devx:
-    ipv4_address: 10.88.99.99
+    ipv4_address: ${DEVX_IP:-10.88.88.88}
   build:
    context: .
    target: server

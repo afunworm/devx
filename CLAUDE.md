@@ -32,7 +32,7 @@ Therefore /dev/x is **hub-and-spoke**:
                          │              └─ ./data/files (uploaded files)
 ```
 
-- Server runs in a container with the fixed IP `10.88.99.99` on the VPS. Pangolin private resource: destination `10.88.99.99`, alias `devx.internal`, TCP 80 + 1122, granted to the users/roles who should chat.
+- Server runs in a container with the fixed IP `10.88.88.88` on the VPS. Pangolin private resource: destination `10.88.88.88`, alias `devx.internal`, TCP 80 + 1122, granted to the users/roles who should chat.
 - Only Pangolin-connected, authorized users can reach the server at all. App-level auth is still needed for *identity* (who sent what).
 - Aliases don't answer ICMP ping — test with HTTP, not ping.
 - Optional later: a Pangolin **private HTTP** resource for a real HTTPS URL (e.g. `https://chat.<domain>`).
@@ -136,7 +136,7 @@ Everything is a **conversation** with members — no special cases:
 
 ## Deployment notes
 
-- **Chosen: Docker Compose, like App Portal.** `docker-compose.yml` keeps SQLite in the `data` volume and joins nobody else's network; `docker-compose-pangolin.yml` and `docker-compose-dokploy.yml` extend it with the external network `pangolin` or `dokploy-network` (each works alone, because Dokploy takes one file, in its Compose Path; people name the file with `-f`, never with `COMPOSE_FILE`, which Dokploy ignores, so never document a `docker compose` command without `-f`; a new volume or service has to be added there too). One Pangolin private resource (no port in the destination): destination `10.88.99.99` (the container's fixed IP on its own `devx` network), alias `devx.internal`, TCP 80 + 1122 only. The fixed IP exists because the host's port 80 belongs to Pangolin's gerbil; it works because the site connector on docker-services runs on the host (`pangolin-site.service`). SSH mode uses 1122, not 2222: a host-installed Gitea (`/usr/local/bin/gitea`) has 2222. No ports are published on the host. `/` is the install guide (`packages/server/src/welcome.ts`). Admin: in the chat; `devx-admin recover <user>` only for when no admin can sign in. `docker-compose.local.yml` publishes both ports on 127.0.0.1 for local testing.
+- **Chosen: Docker Compose, like App Portal.** `docker-compose.yml` keeps SQLite in the `data` volume and joins nobody else's network; `docker-compose-pangolin.yml` and `docker-compose-dokploy.yml` extend it with the external network `pangolin` or `dokploy-network` (each works alone, because Dokploy takes one file, in its Compose Path; people name the file with `-f`, never with `COMPOSE_FILE`, which Dokploy ignores, so never document a `docker compose` command without `-f`; a new volume or service has to be added there too). One Pangolin private resource (no port in the destination): destination `10.88.88.88` (the container's fixed IP on its own `devx` network; `DEVX_IP` and `DEVX_SUBNET` change it, in all three files), alias `devx.internal`, TCP 80 + 1122 only. The fixed IP exists because the host's port 80 belongs to Pangolin's gerbil; it works because the site connector on docker-services runs on the host (`pangolin-site.service`). SSH mode uses 1122, not 2222: a host-installed Gitea (`/usr/local/bin/gitea`) has 2222. No ports are published on the host. `/` is the install guide (`packages/server/src/welcome.ts`). Admin: in the chat; `devx-admin recover <user>` only for when no admin can sign in. `docker-compose.local.yml` publishes both ports on 127.0.0.1 for local testing.
 - Implementation choices made in Phase 1: passwords use Node's built-in scrypt (no native argon2/bcrypt dep); better-sqlite3 is pinned to v12 (v13 segfaults on Node 22.13); the TUI uses its own small line input instead of ink-text-input (which types digits on Alt+1..9).
 - All phases built (v1.0.0). Choices made then:
   - Uploads are a raw body (`POST /upload?conversation=&name=`), not multipart: it streams without buffering, and curl works with `--data-binary`.
@@ -182,7 +182,7 @@ Everything is a **conversation** with members — no special cases:
   - The server sends its version in `hello`; a client with another version shows the update command. Bump the version in both `packages/client` and `packages/server` (and the `devx` dependency of `packages/server` and `packages/web`, and `package-lock.json`: check with `npm ci --dry-run`) with every client change, or nobody is told to update. Add each version to `CHANGELOG.md`, in plain words for users (shown at `/changelog`; a test checks it).
 
 - Run server on a VPS that already runs Newt, as a systemd service or pm2 (or a Docker container via Dokploy — but bind/publish only to localhost; access must go through Pangolin, never a public port).
-- Create the Pangolin private resource → destination `10.88.99.99`, alias `devx.internal`, TCP 80 + 1122 → grant to my user/role.
+- Create the Pangolin private resource → destination `10.88.88.88`, alias `devx.internal`, TCP 80 + 1122 → grant to my user/role.
 - Do NOT expose this as a public resource.
 
 ## How I like to work

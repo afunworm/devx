@@ -15,7 +15,7 @@ networks:
  devx:
   ipam:
    config:
-    - subnet: 10.88.99.0/24
+    - subnet: ${DEVX_SUBNET:-10.88.88.0/24}
  plugin_internet:
 
 services:
