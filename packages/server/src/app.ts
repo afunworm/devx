@@ -121,7 +121,7 @@ export interface App {
   close(): Promise<void>;
 }
 
-export type AppConfig = Pick<ServerConfig, "dataDir" | "key" | "maxUploadBytes" | "fileRetentionDays" | "sshPort" | "oidc" | "defaultLogin" | "giphyApiKey" | "pluginRunner" | "publicUrl" | "clientTarball" | "webDir" | "version">;
+export type AppConfig = Pick<ServerConfig, "dataDir" | "key" | "maxUploadBytes" | "fileRetentionDays" | "sshPort" | "allowExport" | "oidc" | "defaultLogin" | "giphyApiKey" | "pluginRunner" | "publicUrl" | "clientTarball" | "webDir" | "version">;
 
 /** What still works while the server is read-only (/export). */
 const READING = new Set<ClientMessage["type"]>(["ping", "presence", "catchup"]);
@@ -1108,8 +1108,10 @@ export function createApp(
 
   /** /export: for admins to start and stop it, and for the new server with its code (through the client of who sets it up). */
   async function exportRoute(req: http.IncomingMessage, res: http.ServerResponse, method: string, m: RegExpExecArray): Promise<void> {
+    const off = "/export is turned off on this server (ALLOW_EXPORT in its environment)";
     const code = req.headers["x-export-code"];
     if (typeof code === "string") {
+      if (!cfg.allowExport) throw new HttpError(403, off);
       const ok = exporting.check(code, ipOf(req));
       if (ok === "blocked") throw new HttpError(429, "Too many wrong codes. Try again in 15 minutes.");
       if (!ok) throw new HttpError(401, "That's not the code from /export. An admin gets a new one there with /export yes");
@@ -1143,6 +1145,8 @@ export function createApp(
       return send(res, 200, exporting.status());
     }
     if (method !== "POST") throw new HttpError(404, "Not found");
+    // Stopping one that had started still works, or the server would stay read-only.
+    if (!cfg.allowExport) throw new HttpError(403, off);
     const first = !exporting.closed;
     const made = exporting.start();
     if (first) {
@@ -1432,7 +1436,7 @@ export function createApp(
     log(`connected: ${me.username} (device ${auth.deviceId})`);
 
     const reply = (msg: ServerMessage) => sendTo(client, msg);
-    reply({ type: "hello", protocol: PROTOCOL_VERSION, user: me, conversations: store.listConversations(me.id), users: presenceList(me), theme: store.getTheme(me.id), ...(me.bot ? {} : { themes: store.listThemes() }), version: cfg.version });
+    reply({ type: "hello", protocol: PROTOCOL_VERSION, user: me, conversations: store.listConversations(me.id), users: presenceList(me), theme: store.getTheme(me.id), ...(me.bot ? {} : { themes: store.listThemes() }), version: cfg.version, ...(me.isAdmin && !cfg.allowExport ? { export: false } : {}) });
 
     ws.on("pong", () => (client.alive = true));
     ws.on("message", (data) => {

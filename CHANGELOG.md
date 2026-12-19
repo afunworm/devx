@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.0.1 (2026-12-19)
+
+- `/export` can be turned off: set `ALLOW_EXPORT=no` in the server's environment and deploy again. Then it's not in the help or the suggestions, and the server refuses it. `/export undo` still works.
+
 ## 1.0.0 (2026-12-19)
 
 The chat that was called devchat is now /dev/x. The command is `devx`.

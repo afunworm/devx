@@ -5,6 +5,7 @@ import { test } from "node:test";
 import Database from "better-sqlite3";
 import { createApp } from "./app.js";
 import { sha256 } from "./auth.js";
+import { loadConfig } from "./config.js";
 import { call, connect, start } from "./testkit.js";
 
 test("/export: read-only, also after a restart, and everything comes out with the code, only", async () => {
@@ -53,7 +54,7 @@ test("/export: read-only, also after a restart, and everything comes out with th
     assert.equal((await withCode(`/api/export/files/${"A".repeat(22)}`, code)).status, 404);
 
     // A restart: still read-only
-    const again = createApp(store, { dataDir, key: s.key, maxUploadBytes: 1, fileRetentionDays: 0, sshPort: 0, oidc: null, defaultLogin: "password", giphyApiKey: null, pluginRunner: null, publicUrl: null, clientTarball: "", webDir: "", version: "test" }, { log: () => {} });
+    const again = createApp(store, { dataDir, key: s.key, maxUploadBytes: 1, fileRetentionDays: 0, sshPort: 0, allowExport: true, oidc: null, defaultLogin: "password", giphyApiKey: null, pluginRunner: null, publicUrl: null, clientTarball: "", webDir: "", version: "test" }, { log: () => {} });
     assert.equal(again.readOnly(), true);
 
     assert.equal((await withCode("/api/export/done", code, { method: "POST", body: JSON.stringify({ to: "http://x.internal" }) })).status, 200);
@@ -69,4 +70,25 @@ test("/export: read-only, also after a restart, and everything comes out with th
   } finally {
     await s.stop();
   }
+});
+
+test("ALLOW_EXPORT=no: admins are told to hide /export, nothing gets out, and one that had started can still be stopped", async () => {
+  const s = await start({ allowExport: false });
+  const a = s.store.createDevice(s.store.createUser("bryan", { admin: true }).user.id, "pc").token;
+  const b = s.store.createDevice(s.store.createUser("mary").user.id, "pc").token;
+  try {
+    assert.equal((await connect(s.base, a).next("hello")).export, false);
+    assert.equal((await connect(s.base, b).next("hello")).export, undefined);
+    const no = await call(s.base, "POST", "/api/export", {}, a);
+    assert.equal(no.status, 403);
+    assert.match(no.body.error, /turned off/);
+    assert.equal((await fetch(s.base + "/api/export/db", { headers: { "x-export-code": "AAAA-AAAA-AAAA-AAAA-AAAA" } })).status, 403);
+    assert.deepEqual((await call(s.base, "GET", "/api/export", undefined, a)).body, { moving: false, to: null });
+    assert.equal((await call(s.base, "DELETE", "/api/export", undefined, a)).status, 200);
+  } finally {
+    await s.stop();
+  }
+  const env = { ENCRYPTION_KEY: "for the tests only, 32 characters or more" };
+  assert.deepEqual(["", "yes", "no", "Off", "false"].map((v) => loadConfig({ ...env, ALLOW_EXPORT: v }).allowExport), [true, true, false, false, false]);
+  assert.throws(() => loadConfig({ ...env, ALLOW_EXPORT: "nope" }), /Invalid ALLOW_EXPORT/);
 });

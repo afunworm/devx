@@ -91,7 +91,7 @@ changes one, `/settings unset upload-limit` goes back to the default. Setting up
 
 `giphy-key` and `sso-client-secret` are asked for with a hidden input, stored encrypted with `ENCRYPTION_KEY`, and never shown again.
 
-What the server needs before the chat runs stays in the environment (`.env`, or Dokploy's): `ENCRYPTION_KEY`, `SSH_PORT` (1122, `0` turns SSH-native mode off), `TZ` (UTC, for
+What the server needs before the chat runs stays in the environment (`.env`, or Dokploy's): `ENCRYPTION_KEY`, `SSH_PORT` (1122, `0` turns SSH-native mode off), `ALLOW_EXPORT` (`no` hides `/export` and refuses it), `TZ` (UTC, for
 timestamps in SSH sessions) and the plugin runner's (see `.env.example`).
 
 To set up SSO, create an OIDC client in your provider. There is **no callback URL**: /dev/x uses the device code flow

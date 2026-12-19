@@ -1659,3 +1659,31 @@ test("/export: explains first, starts with yes, shows the code on a page, and ca
   await m.submit("/export undo");
   assert.deepEqual(calls, ["start", "stop"]);
 });
+
+test("/export turned off on the server: not in the help or the suggestions, and it doesn't start; undo still works", async () => {
+  const calls: string[] = [];
+  const api = {
+    history: async () => ({ messages: [], more: false }),
+    commands: async () => ({ things: [] }),
+    startExport: async () => (calls.push("start"), { code: "x" }),
+    stopExport: async () => (calls.push("stop"), { moving: false, to: null }),
+  } as unknown as Api;
+  const listed = async (web: boolean, off: boolean) => {
+    const m = new ChatModel({ api, send: () => true, notify: () => {}, localFiles: !web, clipboard: false, web });
+    m.handleServer({ ...helloAs(true), ...(off ? { export: false } : {}) } as Parameters<typeof m.handleServer>[0]);
+    await tick();
+    const suggested = m.suggest("/exp").items.length > 0;
+    await m.submit("/help");
+    return { m, seen: [suggested, /\/export/.test(m.page ? pageText(m) : lastNote(m))] };
+  };
+  for (const web of [false, true]) {
+    assert.deepEqual((await listed(web, false)).seen, [true, true]);
+    const { m, seen } = await listed(web, true);
+    assert.deepEqual(seen, [false, false]);
+    await m.submit("/export yes");
+    assert.match(lastNote(m), /turned off on this server/);
+  }
+  assert.deepEqual(calls, []);
+  await (await listed(false, true)).m.submit("/export undo");
+  assert.deepEqual(calls, ["stop"]);
+});

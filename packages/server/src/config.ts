@@ -18,6 +18,8 @@ export interface ServerConfig {
   fileRetentionDays: number;
   /** SSH-native mode port (0 = off). */
   sshPort: number;
+  /** False (ALLOW_EXPORT=no): /export is hidden and refused. Only in the environment, so that no admin can turn it on in the chat. */
+  allowExport: boolean;
   oidc: { issuer: string; clientId: string; clientSecret: string | null; usernameClaim: string; autoCreate: boolean } | null;
   /** What signing in starts with. */
   defaultLogin: "sso" | "password";
@@ -37,6 +39,15 @@ const num = (v: string | undefined, def: number, name: string): number => {
   const n = Number(v);
   if (!Number.isFinite(n) || n < 0) throw new Error(`Invalid ${name}: ${v}`);
   return n;
+};
+
+/** A typo must not leave something on that was meant to be off. */
+const yesNo = (v: string | undefined, def: boolean, name: string): boolean => {
+  const s = v?.trim().toLowerCase();
+  if (!s) return def;
+  if (["yes", "on", "true", "1"].includes(s)) return true;
+  if (["no", "off", "false", "0"].includes(s)) return false;
+  throw new Error(`Invalid ${name}: ${v}. Use yes or no`);
 };
 
 export const repoRoot = () => path.resolve(import.meta.dirname, "..", "..", "..");
@@ -64,6 +75,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     defaultLogin: "password",
     giphyApiKey: null,
     sshPort,
+    allowExport: yesNo(env.ALLOW_EXPORT, true, "ALLOW_EXPORT"),
     pluginRunner: env.PLUGIN_RUNNER_SOCKET && env.PLUGIN_GATEWAY_KEY ? { socket: env.PLUGIN_RUNNER_SOCKET, gatewayKey: env.PLUGIN_GATEWAY_KEY } : null,
     clientTarball: path.resolve(env.CLIENT_TARBALL || path.join(repoRoot(), "dist-pack", "devx.tgz")),
     webDir: path.join(repoRoot(), "packages", "web", "dist"),

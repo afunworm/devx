@@ -15,7 +15,7 @@ export async function start(over: Partial<AppConfig> = {}, fetchImpl?: typeof fe
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "devx-test-"));
   const store = new Store(":memory:");
   const key = keyFrom("for the tests only, 32 characters or more");
-  const cfg: AppConfig = { dataDir, key, maxUploadBytes: 1024 * 1024, fileRetentionDays: 0, sshPort: 0, oidc: null, defaultLogin: "password", giphyApiKey: null, pluginRunner: null, publicUrl: null, clientTarball: path.join(dataDir, "none.tgz"), webDir: path.join(dataDir, "web"), version: "test", ...over };
+  const cfg: AppConfig = { dataDir, key, maxUploadBytes: 1024 * 1024, fileRetentionDays: 0, sshPort: 0, allowExport: true, oidc: null, defaultLogin: "password", giphyApiKey: null, pluginRunner: null, publicUrl: null, clientTarball: path.join(dataDir, "none.tgz"), webDir: path.join(dataDir, "web"), version: "test", ...over };
   const app = createApp(store, cfg, { log: () => {}, fetch: fetchImpl, ...opts });
   // Windows may hand out any port from 1024 up, and fetch refuses some of those ("bad port", e.g. 6667, the highest is 10080).
   for (;;) {

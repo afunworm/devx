@@ -37,6 +37,7 @@ interface Pending {
   deviceName: string;
   expires: number;
   interval: number;
+  /** In performance.now(), which a corrected clock doesn't move. */
   nextPoll: number;
 }
 
@@ -136,8 +137,8 @@ export class SsoBroker {
       this.pending.delete(handle);
       throw new SsoError("This SSO login expired. Start again.", 410);
     }
-    if (Date.now() < p.nextPoll) return { status: "pending", interval: p.interval };
-    p.nextPoll = Date.now() + p.interval * 1000;
+    if (performance.now() < p.nextPoll) return { status: "pending", interval: p.interval };
+    p.nextPoll = performance.now() + p.interval * 1000;
     const d = await this.discover();
     const res = await this.request(d.token_endpoint, {
       method: "POST",

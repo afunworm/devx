@@ -28,7 +28,7 @@ async function fresh() {
     applyImport(dataDir);
     store = new Store(dbPath({ dataDir }));
     assert.ok(checkKey(store, OURS));
-    const cfg = { dataDir, key: OURS, maxUploadBytes: 1024 * 1024, fileRetentionDays: 0, sshPort: 0, oidc: null, defaultLogin: "password" as const, giphyApiKey: null, pluginRunner: null, publicUrl: null, clientTarball: "", webDir: "", version: "test" };
+    const cfg = { dataDir, key: OURS, maxUploadBytes: 1024 * 1024, fileRetentionDays: 0, sshPort: 0, allowExport: true, oidc: null, defaultLogin: "password" as const, giphyApiKey: null, pluginRunner: null, publicUrl: null, clientTarball: "", webDir: "", version: "test" };
     app = createApp(store, cfg, { log: (m) => void logs.push(m), restart: () => void (restarted++, stop().then(run)) });
     do await new Promise<void>((r) => app.server.listen(port, "127.0.0.1", r));
     while (!port && (app.server.address() as AddressInfo).port <= 10080 && (await new Promise((r) => app.server.close(r)), true));

@@ -186,6 +186,9 @@ const HELP_ROWS: (string | [string, string])[] = [
   ["/quit", "or Ctrl+C"],
 ];
 
+/** What the help and the suggestions list for an admin. */
+const adminRows = (canExport: boolean) => ADMIN_ROWS.filter(([c]) => canExport || c !== "/export");
+
 /** Without /servers and its actions where there's only one. */
 const helpRows = (servers: boolean) => {
   const at = HELP_ROWS.findIndex((r) => r[0] === "/servers");
@@ -193,14 +196,14 @@ const helpRows = (servers: boolean) => {
 };
 
 /** One short line per command, so it stays readable next to the sidebar on a small terminal. */
-export const helpLines = (admin: boolean, servers = true, plugins: (string | [string, string])[] = []): string[] => [...[...helpRows(servers), ...plugins, ...(admin ? ["ADMIN", ...ADMIN_ROWS] : [])].map((r) => (typeof r === "string" ? r : `  ${r[0].padEnd(17)} ${r[1]}`))];
+export const helpLines = (admin: boolean, servers = true, plugins: (string | [string, string])[] = [], canExport = true): string[] => [...[...helpRows(servers), ...plugins, ...(admin ? ["ADMIN", ...adminRows(canExport)] : [])].map((r) => (typeof r === "string" ? r : `  ${r[0].padEnd(17)} ${r[1]}`))];
 
 const NOT_ON_THE_WEB = /^\/(quit|upload|paste|view)\b/;
-const webHelpLines = (admin: boolean, plugins: (string | [string, string])[]): string[] => [
+const webHelpLines = (admin: boolean, plugins: (string | [string, string])[], canExport: boolean): string[] => [
   ...helpRows(false).slice(helpRows(false).indexOf("TALK")).filter((r) => typeof r === "string" || !NOT_ON_THE_WEB.test(r[0])),
   ["/logout", "sign out of this device"] as [string, string],
   ...plugins,
-  ...(admin ? ["ADMIN", ...ADMIN_ROWS] : []),
+  ...(admin ? ["ADMIN", ...adminRows(canExport)] : []),
 ].map((r) => (typeof r === "string" ? r : `  ${r[0].padEnd(16)} ${r[1].replace(", like Esc", "")}`));
 
 /** "120 messages, 3 files and 1 thread" */
@@ -305,6 +308,8 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
   /** For completing /join; fetched when it's first needed. */
   private channels: { name: string; hint: string }[] | null = null;
   /** The same for /plugins. */
+  /** False: turned off on the server (ALLOW_EXPORT). */
+  private canExport = true;
   private pluginList: { name: string; hint: string; commands: string[]; settings: string[] | null }[] | null = null;
   /** The same for /thread. */
   private threads: { parent: number; list: { name: string; hint: string }[] } | null = null;
@@ -428,7 +433,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
         () => {},
       );
     }
-    const rows = [...helpRows(!!this.deps.servers), ...(this.isAdmin ? ADMIN_ROWS : [])].filter((r): r is [string, string] => typeof r !== "string" && /^\/\w/.test(r[0]));
+    const rows = [...helpRows(!!this.deps.servers), ...(this.isAdmin ? adminRows(this.canExport) : [])].filter((r): r is [string, string] => typeof r !== "string" && /^\/\w/.test(r[0]));
     return complete(text, {
       plugins: this.plugins,
       pluginList: this.pluginList ?? [],
@@ -1109,6 +1114,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
   private onHello(msg: Extract<ServerMessage, { type: "hello" }>) {
     this.me = msg.user.username;
     this.isAdmin = msg.user.isAdmin;
+    this.canExport = msg.export !== false;
     this.themes = msg.themes ?? [];
     this.theme = msg.theme && this.themeNamed(msg.theme) ? msg.theme : DEFAULT_THEME;
     this.users = new Map(msg.users.map((u) => [u.username, u.presence]));
@@ -1844,7 +1850,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
           return;
         case "help":
         case "?":
-          return this.show((this.deps.web ? webHelpLines(this.isAdmin, [...this.connectorHelp(), ...this.pluginHelp()]) : helpLines(this.isAdmin, !!this.deps.servers, [...this.connectorHelp(), ...this.pluginHelp()])).join("\n"), still, "Commands and keys");
+          return this.show((this.deps.web ? webHelpLines(this.isAdmin, [...this.connectorHelp(), ...this.pluginHelp()], this.canExport) : helpLines(this.isAdmin, !!this.deps.servers, [...this.connectorHelp(), ...this.pluginHelp()], this.canExport)).join("\n"), still, "Commands and keys");
         case "clear":
           return this.hideNotes();
         case "team": {
@@ -2175,6 +2181,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
         case "export": {
           if (!this.isAdmin) return this.say("Only admins can use /export", "error");
           const what = rest.toLowerCase();
+          if (!this.canExport && what !== "undo") return this.say("/export is turned off on this server", "error");
           if (what && what !== "yes" && what !== "undo") return this.say("Usage: /export, then /export yes or /export undo", "error");
           const old = (err: ApiError) => {
             throw err.status === 404 || err.status === 401 ? new Error("This server is too old for that: it needs /dev/x 1.0") : err;

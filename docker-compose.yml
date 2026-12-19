@@ -46,6 +46,8 @@ services:
    - ENCRYPTION_KEY=${ENCRYPTION_KEY:?Set ENCRYPTION_KEY in the environment - 32 or more random characters}
    # yes: only if that key is lost. A new one is used, and secrets have to be set again. Remove it after that start.
    - ENCRYPTION_KEY_RESET=${ENCRYPTION_KEY_RESET:-}
+   # no: hides /export (moving everything to a new server) and refuses it
+   - ALLOW_EXPORT=${ALLOW_EXPORT:-yes}
    # Plugins from GitHub, see plugin_runner
    - PLUGIN_RUNNER_SOCKET=/run/devx-runner/runner.sock
    - PLUGIN_GATEWAY_KEY=/run/devx-gateway/key

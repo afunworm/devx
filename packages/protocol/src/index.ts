@@ -276,6 +276,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     themes: z.array(SavedThemeSchema).optional(),
     /** The server's version: the client it serves has the same one, so a different client can offer an update. */
     version: z.string().optional(),
+    /** False: /export is turned off here (ALLOW_EXPORT), so don't show it. */
+    export: z.boolean().optional(),
   }),
   z.object({ type: z.literal("msg"), message: MessageSchema }),
   /** A conversation was created or changed. `open` = the client asked for it and should switch to it. */
