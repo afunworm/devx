@@ -887,8 +887,11 @@ export function createApp(
       if (value && value.length > 4_000) throw new HttpError(400, "That's too long (limit 4000 characters)");
       if (action === "token") installed.setToken(id, value!);
       else {
-        const known = store.repoPlugin(id)!.manifest.settings.map((s) => s.name);
+        const defs = store.repoPlugin(id)!.manifest.settings;
+        const known = defs.map((s) => s.name);
         if (!known.includes(String(body.name))) throw new HttpError(404, `${name} has no setting ${String(body.name).slice(0, 40)}. ${known.length ? `It has ${known.join(", ")}` : "It has none"}`);
+        const { choices } = defs.find((s) => s.name === body.name)!;
+        if (value !== null && choices && !choices.includes(value)) throw new HttpError(400, `${String(body.name)} can be ${choices.join(", ")}`);
         installed.setSetting(id, String(body.name), value);
       }
       log(`admin: ${me.username}: plugin ${name}: ${value === null ? "removed" : "set"} ${action === "token" ? "its GitHub token" : String(body.name)}`); // never the value

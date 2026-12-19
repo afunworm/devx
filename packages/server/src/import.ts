@@ -138,7 +138,8 @@ export class Import {
     for (const r of db.prepare("SELECT r.plugin_id AS id, r.repo, r.token FROM plugin_repos r WHERE r.token IS NOT NULL").all() as { id: number; repo: string; token: Buffer }[])
       db.prepare("UPDATE plugin_repos SET token = ? WHERE plugin_id = ?").run(again(`${r.id} token`, r.token, `the token for ${r.repo}`), r.id);
     for (const s of db.prepare("SELECT s.plugin_id AS id, p.name AS plugin, s.name, s.value FROM plugin_settings s JOIN plugins p ON p.id = s.plugin_id").all() as { id: number; plugin: string; name: string; value: Buffer }[]) {
-      const value = again(`${s.id} ${s.name}`, s.value, `${s.name} of ${s.plugin}`);
+      const shown = `${s.id} ${s.name} shown`;
+      const value = again(old && decrypt(old, shown, s.value, app) !== null ? shown : `${s.id} ${s.name}`, s.value, `${s.name} of ${s.plugin}`);
       if (value) db.prepare("UPDATE plugin_settings SET value = ? WHERE plugin_id = ? AND name = ?").run(value, s.id, s.name);
       else db.prepare("DELETE FROM plugin_settings WHERE plugin_id = ? AND name = ?").run(s.id, s.name);
     }

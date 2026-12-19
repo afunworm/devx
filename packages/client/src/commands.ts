@@ -91,7 +91,8 @@ export const THINGS: Record<string, Thing> = {
       { name: "rename", example: "dice games", hint: "another name for it", admin: true, from: "plugins", runs: ["plugin", "rename"] },
       { name: "access", example: "/dice @mary", optional: true, hint: "who can use what: @names, admins, everyone", admin: true, from: "plugins", runs: ["plugin", "access"] },
       { name: "allow-links", example: "portal rustdesk", hint: "other links it may send than http(s); or: none", admin: true, from: "plugins", runs: ["plugin", "links"] },
-      { name: "set", example: "weather API_KEY", hint: "a setting it needs; hidden input", admin: true, from: "plugins", runs: ["plugin", "set"] },
+      { name: "setup", example: "weather", hint: "how to, and its settings", admin: true, from: "plugins", runs: ["plugin", "setup"] },
+      { name: "set", example: "weather API_KEY", hint: "its settings, or only that one", admin: true, from: "plugins", runs: ["plugin", "set"] },
       { name: "unset", example: "weather API_KEY", hint: "forget that setting", admin: true, from: "plugins", runs: ["plugin", "unset"] },
       { name: "update", example: "weather", hint: "from GitHub; shows changes, asks first", admin: true, from: "plugins", runs: ["plugin", "update"] },
       { name: "rollback", example: "weather", hint: "back to the version before", admin: true, from: "plugins", runs: ["plugin", "rollback"] },
@@ -135,10 +136,10 @@ export const THINGS: Record<string, Thing> = {
     ],
   },
   settings: {
-    about: "of this server: uploads, GIFs, SSO…",
-    admin: true,
+    about: "yours, and what you manage",
     runs: ["setting", "list"],
     actions: [
+      { name: "server", hint: "this server's: uploads, GIFs, SSO…", admin: true, runs: ["setting", "server"] },
       { name: "set", example: "upload-limit 100", hint: "change one; keys are asked for, hidden", admin: true, from: "serversettings", runs: ["setting", "set"] },
       { name: "unset", example: "upload-limit", hint: "back to the default", admin: true, from: "serversettings", runs: ["setting", "unset"] },
     ],

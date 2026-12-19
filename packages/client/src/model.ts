@@ -1,4 +1,6 @@
 // Chat state and commands, independent of the UI (the Ink app renders it; tests drive it directly).
+import { Panel, type PanelSpec } from "./panel.js";
+import { chatPanel, connectorPanel, connectorState, pluginPanel, rootPanel, serverPanel, type PanelHost } from "./panels.js";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -141,7 +143,6 @@ const ADMIN_ROWS: [string, string][] = [
   ["/bots", "also create, renew-token…"],
   ["/plugins", "also connect, install, access…"],
   ["/connectors", "email, other chats in channels"],
-  ["/settings", "this server: uploads, GIFs, SSO…"],
   ["/export", "move everything to a new server"],
 ];
 const thingRows = Object.entries(THINGS).filter(([, t]) => !t.admin).flatMap(([thing, t]): [string, string][] => [
@@ -269,6 +270,8 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
   private editing: number | null = null;
   /** On screen instead of the conversation. */
   page: Page | null = null;
+  /** Settings, on screen instead of the conversation. It has the keyboard, the input below is off. */
+  panel: Panel | null = null;
   results: Results | null = null;
   /** Counts how often the results came on screen, for the web app. */
   resultsShown = 0;
@@ -774,11 +777,12 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     if (first) lines.push("", "## First", "", `Choose the ${first.name} (${first.about}). The steps for it are shown then:`, "```", ...first.choices!.map((c) => `/connectors set ${at}${first.name} ${c}`), "```");
     else if (ch.guide) lines.push("", ch.guide);
     else if (missing.length) lines.push("", "## What it needs", "", ...missing.flatMap((s) => [`${s.about}:`, "```", `/connectors set ${at}${s.name}${s.secret ? "" : ` ${s.example ?? "value"}`}`, "```"]));
-    const state = missing.length ? `missing: ${missing.map((s) => s.name).join(", ")}` : ch.problem ? `✗ ${ch.problem}` : "ready, no problem reported";
-    return { title: `Set up ${ch.connector} in ${label}`, hint: "You can send the commands below while you read: this page comes back after each. Esc closes it.", state, setup: ch.id, formatted: lines.join("\n") };
+    const state = connectorState(ch);
+    return { title: `Set up ${ch.connector} in ${label}`, hint: "Send the commands below while you read: this page comes back after each. Or fill it in.", state, setup: ch.id, formatted: lines.join("\n"), fill: () => this.openPanel(connectorPanel(this.panelHost, ch), missing[0]?.name) };
   }
   /** Shows it, and keeps it up to date while it's open: whether something works is only known a little later. */
   private showSetup(ch: ConnectorChannel, label: string): void {
+    this.panel = null;
     this.page = this.setupPage(ch, label);
     this.settingUp = ch.id;
     this.changed();
@@ -802,11 +806,6 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
   private channelState(ch: ConnectorChannel): string {
     const missing = ch.settings.filter((s) => s.required && !s.set && !s.off).map((s) => s.name);
     return `${missing.length ? `needs ${missing.join(", ")}` : ch.problem ? `✗ ${ch.problem}` : "ready"}${ch.plain ? `   replies: ${ch.plain.on ? "direct" : `with /${ch.plain.command}`}` : ""}`;
-  }
-  private settingRows(ch: ConnectorChannel): string[] {
-    const shown = ch.settings.filter((s) => !s.off);
-    const width = Math.max(...shown.map((s) => s.name.length));
-    return shown.map((s) => `  ${s.name.padEnd(width)}  ${s.set ? (s.secret ? "set (hidden)" : s.value) : s.required ? "missing" : "not set"}   ${s.about}${s.choices ? `: ${s.choices.join(", ")}` : ""}`);
   }
 
   /** /connectors, for admins. */
@@ -910,7 +909,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
         const [typed = ""] = words;
         if (!typed) {
           if (!channel.settings.length) return this.say(`${channel.connector} has no settings${channel.problem ? "" : ", or it hasn't connected yet"}.`);
-          return this.show([`${channel.connector} in ${at.label} (/connectors set ${name}name value):`, ...this.settingRows(channel), ...(channel.problem ? [`Problem: ${channel.problem}`] : []), "Several at once: name=value name=value"].join("\n"), still);
+          return still() ? this.openPanel(connectorPanel(this.panelHost, channel)) : undefined;
         }
         const secretIn = (n: string) => this.say(`Don't type it here: send /connectors set ${name}${n}, and it's asked for, hidden. This one was in your input: better make a new one.`, "error");
         const changes: Record<string, string | null> = {};
@@ -1082,7 +1081,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
 
   /** The open conversation is on screen, and nothing covers it. */
   private get watched(): boolean {
-    return this.looking && !this.page && !this.results?.open;
+    return this.looking && !this.page && !this.panel && !this.results?.open;
   }
 
   /** The conversation is on screen again: what came meanwhile is below the "new" divider, and read now. */
@@ -1374,6 +1373,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     this.moves++;
     if (this.hit?.conversationId !== id) this.endSearch(); // gone somewhere else
     this.page = null;
+    this.panel = null;
     if (this.current !== id) {
       this.cancelAsking();
       this.tellTypingOut("");
@@ -1460,6 +1460,88 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     } finally {
       this.loadingOlder.delete(id);
     }
+  }
+
+  // ----------------------------------------------------------- settings panels
+
+  private readonly panelHost: PanelHost = ((m: ChatModel): PanelHost => ({
+    get api() {
+      return m.deps.api;
+    },
+    get isAdmin() {
+      return m.isAdmin;
+    },
+    get theme() {
+      return m.theme;
+    },
+    themeNames: () => [...new Set([...Object.keys(THEMES), ...m.themes.map((t) => t.name)])].sort(),
+    useTheme: (name) => m.useTheme(name),
+    label: (c) => m.label(c),
+    here: () => {
+      const conv = m.conversation();
+      return conv ? { conv, home: m.parent(conv) ?? conv } : null;
+    },
+    replies: () => m.replies,
+    send: (msg) => {
+      if (!m.deps.send(msg)) throw new Error("Not connected. Nothing was saved.");
+    },
+    open: (spec) => m.openPanel(spec),
+    guide: (ch, label) => m.showSetup(ch, label),
+    pluginGuide: (p) => m.showPluginGuide(p),
+  }))(this);
+
+  openPanel(spec: PanelSpec, at?: string): void {
+    const panel = new Panel(spec, () => this.changed());
+    if (at) panel.goTo(at);
+    this.page = null;
+    this.settingUp = null;
+    this.panel = panel;
+    this.moves++;
+    this.changed();
+    if (!spec.state) return;
+    // Whether something works is only known a little later.
+    const again = () => {
+      const t: unknown = setTimeout(async () => {
+        if (this.panel !== panel) return;
+        await panel.refresh();
+        if (this.panel === panel) again();
+      }, SETUP_MS);
+      (t as { unref?(): void }).unref?.(); // not in a browser
+    };
+    again();
+  }
+
+  /** Esc in a panel: to where it was opened from. False: something isn't saved yet, and it says so. */
+  leavePanel(): boolean {
+    const { panel } = this;
+    if (!panel) return true;
+    if (!panel.mayLeave()) return false;
+    if (panel.spec.back) {
+      this.doing(panel.spec.back());
+      return true;
+    }
+    this.panel = null;
+    this.uncovered();
+    this.changed();
+    return true;
+  }
+
+  /** Enter on a row that opens something, or Tab for the steps. */
+  openLink(open: () => unknown): void {
+    if (this.panel?.mayLeave()) this.doing(open());
+  }
+  private doing(work: unknown): void {
+    void Promise.resolve(work).catch((err: Error) => {
+      this.panel = null;
+      this.say(err.message, "error");
+    });
+  }
+
+  private showPluginGuide(p: PluginInfo): void {
+    const fill = p.source?.settings.length ? { fill: () => this.openPanel(pluginPanel(this.panelHost, p)) } : {};
+    this.panel = null;
+    this.page = { title: `Set up ${p.name}`, hint: `This is what the plugin says. Esc closes it.`, formatted: p.guide!, ...fill };
+    this.changed();
   }
 
   closePage(): void {
@@ -1745,8 +1827,12 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     };
     if (action === "yes") return pending ? save("keep-files", pending) : this.say("Nothing to confirm. See /settings", "error");
     if (action === "list") {
-      const { settings } = await api.settings();
-      return this.show(["Settings of this server (/settings set name value, /settings unset name):", ...settings.map((s) => `  ${row(s)}`), "/settings set name: what it's for"].join("\n"), still);
+      const spec = await rootPanel(this.panelHost);
+      return still() ? this.openPanel(spec) : undefined;
+    }
+    if (action === "server") {
+      const spec = await serverPanel(this.panelHost);
+      return still() ? this.openPanel(spec) : undefined;
     }
     const def = serverSettings.find((s) => s.name === typed.toLowerCase());
     if (!def) return this.say(`No setting “${typed}”. There are: ${serverSettings.map((s) => s.name).join(", ")}`, "error");
@@ -1834,22 +1920,31 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
           await api.pluginToken(name, value);
           this.say(`Saved the token for ${name}.`);
         });
+      case "setup":
       case "set":
       case "unset": {
         const setting = args[2]?.toUpperCase();
         const p = (await api.adminPlugins(true)).plugins.find((x) => x.name === name);
         if (!p) return this.say(`No plugin named ${name}. See /plugins`, "error");
+        if (action === "setup" || (action === "set" && !setting && p.source)) {
+          if (action === "setup" && p.guide) return still() ? this.showPluginGuide(p) : undefined;
+          if (p.source?.settings.length) return still() ? this.openPanel(pluginPanel(this.panelHost, p)) : undefined;
+          return this.say(p.source ? `${name} has nothing to set.` : `${name} runs at ${p.url}, so its settings are there. It doesn't say more about them.`);
+        }
         if (!p.source) return this.say(`${name} runs at ${p.url}, so its settings are there.`, "error");
         const s = p.source.settings.find((x) => x.name === setting);
         if (!s) {
           const text = p.source.settings.length ? [`Settings of ${name}:`, ...p.source.settings.map((x) => `  ${x.name}  ${x.about} (${x.set ? "set" : x.required ? "missing" : "optional, not set"})`), `Change one with: /plugins set ${name} ${p.source.settings[0]!.name}`].join("\n") : `${name} has no settings.`;
           return setting ? this.say(text, "error") : this.show(text, still);
         }
-        if (args.length > 3) return this.say(`Don't type the value here: send /plugins set ${name} ${s.name}, and it's asked for, hidden. This one was in your input: better make a new one.`, "error");
+        const typed = args.slice(3).join(" ");
+        if (typed && s.secret !== false) return this.say(`Don't type the value here: send /plugins set ${name} ${s.name}, and it's asked for, hidden. This one was in your input: better make a new one.`, "error");
         const save = async (value: string | null) => {
           const { plugin } = await this.during("Saving…", () => api.setPlugin(name, s.name, value));
           this.say([`${value === null ? "Forgot" : "Saved"} ${s.name} for ${name}.`, ...(this.needs(plugin).length ? this.needs(plugin) : this.pluginRow(plugin))].join("\n"));
         };
+        if (action === "set" && s.secret === false)
+          return typed ? save(typed) : this.say(`${s.name}: ${s.about}\n  now: ${s.value ?? "not set"}\nChange it: /plugins set ${name} ${s.name} ${s.choices ? s.choices.join(", or ") : "value"}`);
         return action === "unset" ? save(null) : this.ask(`${s.name} for ${name}: ${s.about}`, save);
       }
       case "access": {
@@ -2402,16 +2497,16 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
             return;
           }
           const conv = needConv();
+          if (!args.length) return this.openPanel(chatPanel(this.panelHost, { conv, home: this.parent(conv) ?? conv }));
           if (args[0]?.toLowerCase() === "replies") return await this.setReplies(conv, args.slice(1));
-          if (!args.length && conv.connector?.linked && this.replies) return await this.setReplies(conv, []);
           if (conv.type === "dm" || conv.parentId) return this.say(`In a ${conv.type === "dm" ? "dm" : "thread"} a bot always gets every message. This is for channels and groups.`, "error");
           const cmds = `/${conv.type}s`;
           const modes: Record<BotMode, string> = { all: "bots get every message", mentions: "bots only get messages with their @name", auto: "every message while one person is here, then only those with their @name" };
           const mode = args[1]?.toLowerCase() as BotMode | undefined;
-          if (!args.length || (args[0] === "bots" && !mode)) {
+          if (args[0] === "bots" && !mode) {
             const set = conv.bots === "all" || conv.bots === "mentions" ? conv.bots : "auto";
             const now = conv.members.some((u) => this.bots.has(u)) ? `\nRight now: ${conv.botsRead ? "a bot gets every message" : "only messages with their @name"}.` : "";
-            return this.say(`${this.label(conv)}, bots: ${set} (${modes[set]})${now}${this.isAdmin ? `\nChange it with ${cmds} set bots all, mentions or auto` : ""}${!args.length && this.replies ? `\n${repliesText(this.label(conv), this.replies.direct, this.replies.command)}${this.isAdmin ? `\nChange it with ${cmds} set replies ${this.replies.direct ? "command" : "direct"}` : ""}` : ""}`);
+            return this.say(`${this.label(conv)}, bots: ${set} (${modes[set]})${now}${this.isAdmin ? `\nChange it with ${cmds} set bots all, mentions or auto` : ""}`);
           }
           if (args[0]!.startsWith("#")) return this.say(`This is about the one that's open. Open it first: /join ${args[0]}`, "error");
           if (args[0]!.toLowerCase() !== "bots" || !Object.hasOwn(modes, mode!) || args.length > 2) return this.say(`Usage: ${cmds} set bots all, mentions or auto${this.replies ? `\nor: ${cmds} set replies direct, or command` : ""}`, "error");

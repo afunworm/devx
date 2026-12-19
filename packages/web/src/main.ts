@@ -1,7 +1,7 @@
 // /dev/x in the browser, for phones: the terminal's look, with one panel at a time.
 // The chat itself (state, commands, suggestions) is the terminal client's ChatModel.
 import { formatBytes, type FileInfo, type GifHit, type Message } from "@devx/protocol";
-import { Api, blocksOf, buildItems, parseMarkdown, tableWidth, type Block, type Span, ChatModel, choices, formatTime, gifName, isHeading, linkify, detailLines, outMarks, pageBlocks, people, write, splitCommands, splitNames, userColor, type Choice, type ChoiceChannel, type ConnState, type Item } from "devx/web";
+import { Api, blocksOf, buildItems, parseMarkdown, tableWidth, type Block, type Span, ChatModel, choices, formatTime, gifName, isHeading, linkify, detailLines, outMarks, pageBlocks, people, write, splitCommands, splitNames, userColor, type Choice, type ChoiceChannel, type ConnState, type Item, isSwitch, type Field, type Panel } from "devx/web";
 import { copyText, h, sync } from "./dom.js";
 import { login } from "./login.js";
 import { Socket } from "./socket.js";
@@ -667,15 +667,30 @@ function chat() {
   const pageWhere = h("span");
   const pageText = h("div", { class: "text", tabindex: "-1" });
   const pageBox = h("div", { class: "page", hidden: true, role: "region" }, h("div", { class: "bar" }, key("‹", "Close", () => leavePage(), "back"), h("div", { class: "names" }, pageTitle, pageWhere)), pageText);
+  /** Settings: a form in the same place. */
+  const panelRows = h("div", { class: "rows" });
+  const panelState = h("p");
+  const panelNote = h("p", { role: "status" });
+  const panelSave = h("button", { class: "go main", type: "submit", text: "Save" });
+  const panelGuide = h("button", { class: "go", type: "button", text: "How to set it up", on: { click: () => model.panel?.spec.guide && model.openLink(() => model.panel!.spec.guide!()) } });
+  const panelForm = h("form", { class: "text panel", hidden: true, on: { submit: (e: Event) => (e.preventDefault(), void model.panel?.save()) } }, panelState, panelGuide, panelRows, panelNote, panelSave);
+  pageBox.append(panelForm);
   main.append(pageBox);
-  pageBox.addEventListener("keydown", (e) => e.key === "Escape" && leavePage());
+  pageBox.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") leavePage();
+    else if (e.key === "s" && (e.ctrlKey || e.metaKey) && model.panel) {
+      e.preventDefault();
+      void model.panel.save();
+    }
+  });
   // It ends where the input and its suggestions begin.
   const fitPage = () => (pageBox.style.bottom = `${compose.offsetHeight + suggest.offsetHeight}px`);
   const under = new ResizeObserver(fitPage);
   under.observe(compose);
   under.observe(suggest);
   function leavePage() {
-    if (model.page) model.closePage();
+    if (model.panel) model.leavePanel();
+    else if (model.page) model.closePage();
   }
   function scrollPage(k: string) {
     const step = k.startsWith("Arrow") ? 40 : pageText.clientHeight - 40;
@@ -684,6 +699,89 @@ function chat() {
   /** The /connectors setup that was shown last, and how far it was read: it closes for every command that's sent, and goes on there. */
   let pageSetup: number | undefined;
   let pageTop = 0;
+  /** Its rows as they are on screen: one that's being typed in stays the same element. */
+  const panelNodes = new Map<string, { el: HTMLElement; show(): void }>();
+  let panelShown: Panel | null = null;
+  function fieldNode(name: string): { el: HTMLElement; show(): void } {
+    const field = (): Field => model.panel!.spec.rows.flatMap((r) => ("field" in r && r.field.name === name ? [r.field] : []))[0]!;
+    const f = field();
+    const id = `set-${name}`;
+    const about = h("small", { text: `${f.about}${f.locked ? ` (${f.locked})` : ""}` });
+    const on = (read: () => string) => () => model.panel?.set(field(), read());
+    if (isSwitch(f) && (f.value || f.fallback)) {
+      const box = h("input", { id, type: "checkbox", disabled: !!f.locked, on: { change: () => model.panel?.set(field(), box.checked ? "yes" : "no") } });
+      return { el: h("label", { class: "field switch" }, box, h("span", {}, h("b", { text: name }), about)), show: () => (box.checked = (model.panel!.valueOf(field()) || field().fallback) === "yes") };
+    }
+    if (f.choices) {
+      const pick = h("select", { id, disabled: !!f.locked }, ...(f.value || f.fallback ? [] : [h("option", { value: "", text: "not set" })]), ...f.choices.map((c) => h("option", { value: c, text: c })));
+      pick.addEventListener("change", on(() => pick.value));
+      return { el: h("label", { class: "field" }, h("b", { text: name }), pick, about), show: () => (pick.value = model.panel!.valueOf(field()) || field().fallback || "") };
+    }
+    const text = h("input", { id, type: f.secret ? "password" : "text", disabled: !!f.locked, autocomplete: f.secret ? "new-password" : "off", autocapitalize: "none", autocorrect: "off", spellcheck: "false" });
+    text.addEventListener("input", on(() => text.value));
+    const forget = f.secret ? h("button", { class: "forget", type: "button", text: "forget it", on: { click: () => ((text.value = ""), model.panel?.set(field(), "")) } }) : null;
+    const show = () => {
+      const now = field();
+      const value = model.panel!.valueOf(now);
+      if (document.activeElement !== text || (now.secret && !value)) text.value = value;
+      const gone = now.secret && model.panel!.isChanged(now) && !value;
+      text.placeholder = gone ? "will be forgotten" : now.secret && now.set ? "set (hidden). Type to replace it" : now.fallback ? `${now.fallback} (default)` : now.required ? "missing" : now.example ? `like ${now.example}` : "not set";
+      if (forget) forget.hidden = !now.set || gone || false;
+    };
+    // Emptied again: that's not a wish to forget the one there is
+    if (f.secret) text.addEventListener("input", () => !text.value && model.panel?.undo(field()));
+    return { el: h("div", { class: "field" }, h("label", { for: id }, h("b", { text: name })), text, forget, about), show };
+  }
+  function renderPanel() {
+    const { panel } = model;
+    panelForm.hidden = !panel;
+    pageText.hidden = !!panel;
+    main.classList.toggle("setting", !!panel);
+    if (!panel) {
+      panelShown = null;
+      panelNodes.clear();
+      return panelRows.replaceChildren(); // nothing typed stays behind
+    }
+    if (panel !== panelShown) {
+      panelShown = panel;
+      panelNodes.clear();
+      panelRows.replaceChildren();
+      panelForm.scrollTop = 0;
+    }
+    const { spec } = panel;
+    main.classList.add("paged");
+    pageBox.hidden = false;
+    pageTitle.textContent = spec.title;
+    pageWhere.textContent = "";
+    panelState.hidden = !spec.state;
+    panelState.textContent = spec.state ?? "";
+    panelState.className = spec.state?.startsWith("ready") ? "online" : "connecting";
+    panelGuide.hidden = !spec.guide;
+    const nodes = panel.rows().map((r) => {
+      if ("field" in r) {
+        // Another kind of field now, after a choice above it: drawn again
+        const key = JSON.stringify([r.field.name, r.field.choices, r.field.about, r.field.locked, !!(r.field.value || r.field.fallback) && !!r.field.choices]);
+        let node = panelNodes.get(key);
+        if (!node) panelNodes.set(key, (node = fieldNode(r.field.name)));
+        node.show();
+        node.el.classList.toggle("changed", panel.isChanged(r.field));
+        return node.el;
+      }
+      const key = "heading" in r ? `# ${r.heading}` : `> ${r.link.name} ${r.link.about}`;
+      let node = panelNodes.get(key);
+      if (!node) panelNodes.set(key, (node = { show: () => {}, el: "heading" in r ? h("h2", { text: r.heading }) : h("button", { class: "link", type: "button", on: { click: () => model.openLink(() => r.link.open()) } }, h("b", { text: `${r.link.name} ›` }), h("small", { text: r.link.about })) }));
+      return node.el;
+    });
+    sync(panelRows, nodes);
+    panelNote.hidden = !panel.note && !panel.saving;
+    panelNote.textContent = panel.saving ? "Saving…" : (panel.note?.text ?? "");
+    panelNote.className = panel.note?.bad ? "connecting" : "online";
+    panelSave.hidden = !panel.stops().some((s) => s.kind === "save");
+    panelSave.disabled = panel.saving || !panel.count;
+    panelSave.textContent = panel.count ? `Save ${panel.count} change${panel.count === 1 ? "" : "s"}` : "Save";
+    fitPage();
+  }
+
   function renderPage() {
     const { page } = model;
     if (pageSetup !== undefined && !pageBox.hidden) pageTop = pageText.scrollTop;
@@ -701,7 +799,7 @@ function chat() {
           : pageBlocks(page.markdown).map((b) => h(b.kind === "heading" ? "h2" : "p", { class: b.kind, text: b.text }));
     const same = page.setup !== undefined && page.setup === pageSetup;
     pageSetup = page.setup;
-    pageText.replaceChildren(...(page.state ? [h("p", { class: page.state.startsWith("ready") ? "online" : "connecting", text: page.state })] : []), ...(page.hint ? [h("p", { class: "dim" }, ...commands(page.hint))] : []), ...body);
+    pageText.replaceChildren(...(page.state ? [h("p", { class: page.state.startsWith("ready") ? "online" : "connecting", text: page.state })] : []), ...(page.hint ? [h("p", { class: "dim" }, ...commands(page.hint))] : []), ...(page.fill ? [h("button", { class: "go", type: "button", text: "Fill it in", on: { click: () => page.fill!() } })] : []), ...body);
     pageText.scrollTop = same ? pageTop : 0;
     fitPage();
     if (same) return;
@@ -798,7 +896,7 @@ function chat() {
   let update = "";
   function newVersion(v: string) {
     // The server was updated, and this page is the old one. Reload once per version; if that doesn't help, offer it.
-    if (stored("reloaded-for") !== v && !input.value && !overlay && !model.page) {
+    if (stored("reloaded-for") !== v && !input.value && !overlay && !model.page && !model.panel) {
       try {
         localStorage.setItem("reloaded-for", v);
         return location.reload();
@@ -866,7 +964,9 @@ function chat() {
     banner.hidden = !problem && !update;
     banner.textContent = problem ? `○ offline: ${problem}` : `/dev/x ${update} is here. Tap to load it.`;
     banner.onclick = () => (problem ? socket.wake() : location.reload());
-    if (model.page !== pageShown) {
+    renderPanel();
+    if (model.panel) pageShown = null;
+    else if (model.page !== pageShown || pageBox.hidden === !!model.page) {
       pageShown = model.page;
       renderPage();
     }

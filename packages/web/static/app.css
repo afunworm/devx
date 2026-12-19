@@ -125,6 +125,17 @@ video, audio { display: block; max-width: 100%; max-height: 46vh; margin: 4px 0;
 .page h2 { margin: 20px 0 6px; font-size: 15px; color: var(--accent); }
 .page p { margin: 6px 0; } .page .item { padding-left: 2ch; text-indent: -2ch; } .page .item::before { content: "• "; }
 .page .line { white-space: pre-wrap; min-height: 1.5em; } .page .dim { color: var(--dim); } .page .cmd { color: var(--accent); }
+.setting .compose, .setting .suggest { display: none; }
+.panel[hidden], .page .text[hidden], .panel [hidden] { display: none; }
+.panel .rows { max-width: 640px; } .panel small { display: block; color: var(--dim); font-size: 13px; overflow-wrap: anywhere; }
+.panel .field { display: block; margin: 16px 0; } .panel .field b { font-weight: normal; } .panel .changed b { color: var(--warn); } .panel .changed b::after { content: " *"; }
+.panel .field input:not([type=checkbox]), .panel select { display: block; width: 100%; height: 44px; margin: 4px 0; padding: 0 10px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 0; font: inherit; font-size: 16px; }
+.panel .field input:focus, .panel select:focus { outline: 1px solid var(--accent); } .panel input:disabled, .panel select:disabled { opacity: .6; }
+.panel .switch { display: flex; gap: 12px; align-items: flex-start; } .panel .switch input { width: 22px; height: 22px; margin: 2px 0; flex: none; accent-color: var(--accent); }
+.panel .forget { min-height: 32px; padding: 0; color: var(--dim); text-decoration: underline; }
+.panel .link { display: block; width: 100%; min-height: 48px; padding: 6px 0; text-align: left; border-bottom: 1px solid var(--border); } .panel .link b { color: var(--accent); font-weight: normal; }
+.page .go { display: block; width: 100%; max-width: 640px; min-height: 46px; margin: 12px 0; text-align: center; border: 1px solid var(--accent); color: var(--accent); }
+.page .go.main { background: var(--accent); color: var(--bg); font-weight: bold; } .page .go:disabled { opacity: .5; }
 .gifs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px 12px; }
 .gifs button { min-height: 90px; padding: 0; border: 1px solid var(--border); }
 .gifs img { display: block; width: 100%; }

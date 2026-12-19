@@ -166,10 +166,37 @@ test("a manifest: every mistake is refused", () => {
     ...["*", "*.example.com", "example", "127.0.0.1", "[::1]", "api.example.com:22", "https://api.example.com", "API.example.com", "app.internal", "x.local", "localhost", "a..com", "api.example.com,evil.example", ""].map((h) => ({ hosts: [h] })),
     { hosts: ["a.com", "a.com"] }, { hosts: Array.from({ length: 11 }, (_, i) => `a${i}.com`) },
     ...["api_key", "PORT", "PATH", "HTTPS_PROXY", "DEVX_PLUGIN_SECRET", "DENO_DIR", "NODE_OPTIONS", "LD_PRELOAD", "A=B"].map((name) => ({ settings: [{ name, about: "x" }] })),
+    { guide: "none.md" }, { guide: "x.txt" }, { settings: [{ name: "CITY", about: "x", choices: ["a"] }] }, { settings: [{ name: "CITY", about: "x", secret: false, choices: [] }] }, { settings: [{ name: "CITY", about: "x", secret: "no" }] },
     { settings: [{ name: "API_KEY" }] }, { settings: [{ name: "API_KEY", about: "x", required: 1 }] },
   ])
     assert.throws(m(bad), GithubError, JSON.stringify(bad));
   for (const text of ["{", "[]", "null"]) assert.throws(() => parseManifest(text, files), GithubError);
+});
+
+test("settings that aren't secrets: shown, with choices; an update can't make an old secret one; the guide", { timeout: 20_000 }, async () => {
+  const s = await setup();
+  const visible = [{ name: "API_KEY", about: "from example.com" }, { name: "UNIT", about: "of temperatures", secret: false, required: false, choices: ["c", "f"] }];
+  const list = async () => (await s.api("?quick=1", undefined, "GET")).body.plugins[0];
+  const value = async () => Object.fromEntries((await list()).source.settings.map((x: any) => [x.name, x.value]));
+  const update = async () => s.api("/approve", { id: (await s.api("/weather/update", {})).body.approval.id });
+  try {
+    s.gh.push({ files: { "plugin.mjs": "// 2", "SETUP.md": "## 1. Get a key\n\nAt example.com" }, manifest: { ...MANIFEST, settings: visible, guide: "SETUP.md" } });
+    await s.api("/approve", { id: (await s.api("/install", { url: "https://github.com/someone/weather" })).body.approval.id });
+    assert.equal((await list()).guide, "## 1. Get a key\n\nAt example.com");
+    await s.api("/weather/setting", { name: "API_KEY", value: "hunter2" });
+    assert.equal((await s.api("/weather/setting", { name: "UNIT", value: "k" })).status, 400);
+    assert.equal((await s.api("/weather/setting", { name: "UNIT", value: "f" })).status, 200);
+    assert.deepEqual(await value(), { API_KEY: undefined, UNIT: "f" });
+    assert.equal(s.runner.loads.at(-1)!.env.UNIT, "f");
+    s.gh.push({ files: { "plugin.mjs": "// 3" }, manifest: { ...MANIFEST, settings: visible.map((x) => ({ ...x, secret: false })) } });
+    await update();
+    assert.deepEqual(await value(), { API_KEY: undefined, UNIT: "f" }, "typed as a secret, so it stays one");
+    assert.equal((await list()).source.settings[0].set, true);
+    await s.api("/weather/setting", { name: "API_KEY", value: "open now" });
+    assert.equal((await value()).API_KEY, "open now");
+  } finally {
+    await s.stop();
+  }
 });
 
 test("settings are encrypted, and bound to their plugin and name", () => {

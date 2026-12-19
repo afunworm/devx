@@ -21,6 +21,7 @@ import { people, write } from "../people.js";
 import { MessagePane, nameWidth, topScroll, windowItems, itemRows } from "./MessagePane.js";
 import { Sidebar, serverColor, type Choosing } from "./Sidebar.js";
 import { Page } from "./Page.js";
+import { PanelView } from "./PanelView.js";
 import { Results } from "./Results.js";
 import { SignIn } from "./SignIn.js";
 import { Suggestions } from "./Suggestions.js";
@@ -223,7 +224,8 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
   const [scroll, setScroll] = useState(0);
   /** What /search found is on screen. */
   const results = !switcher && model.results?.open ? model.results : null;
-  const page = switcher ? null : model.page;
+  const panel = switcher ? null : model.panel;
+  const page = switcher || panel ? null : model.page;
   const lastItem = useRef<{ id: number | null; key?: string }>({ id: null });
 
   // What the model asks of the screen.
@@ -267,12 +269,12 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
   }
 
   // ------------------------------------------------------------------ layout
-  const suggestions = completing && !switcher && !results ? model.suggest(input) : { word: "", items: [] };
+  const suggestions = completing && !switcher && !results && !panel ? model.suggest(input) : { word: "", items: [] };
   const sugN = suggestions.items.length;
   const sugH = Math.max(0, Math.min(sugN, MAX_SUGGESTIONS, bodyH - 4));
   const menuOpen = sugH > 0;
   const sugAt = Math.min(Math.max(0, picked), sugN - 1);
-  const live = switcher || results || page ? [] : model.progressIn(model.current).flatMap((p) => lastRows(`${p.username}: ${p.text}`, mainW - 2, MAX_PROGRESS).map((text) => ({ text, writing: p.writing })));
+  const live = switcher || results || page || panel ? [] : model.progressIn(model.current).flatMap((p) => lastRows(`${p.username}: ${p.text}`, mainW - 2, MAX_PROGRESS).map((text) => ({ text, writing: p.writing })));
   const liveRows = live.slice(-Math.max(0, Math.min(MAX_PROGRESS, Math.floor((bodyH - 2 - sugH) / 2))));
   const paneH = Math.max(1, bodyH - 2 - sugH - liveRows.length); // header + footer lines
 
@@ -346,7 +348,7 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
     });
 
   useInput((ch, key) => {
-    if (switcher) return;
+    if (switcher || panel) return; // it has the keyboard
     if (results) {
       if (key.ctrl && ch === "k") setSwitcher(true);
       return; // the rest is for the list itself
@@ -385,6 +387,7 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
       if (!key.meta && (key.upArrow || key.downArrow)) return setPicked((sugAt + (key.upArrow ? -1 : 1) + sugN) % sugN);
       if (key.escape) return setCompleting(false);
     }
+    if (key.tab && page?.fill && !input) return page.fill();
     if (key.tab) return move(key.shift ? -1 : 1);
     if (key.meta && key.upArrow) return move(-1);
     if (key.meta && key.downArrow) return move(1);
@@ -462,7 +465,7 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
     <Frame
       hub={hub}
       choosing={choosing}
-      wide={!!page && "formatted" in page}
+      wide={!!panel || (!!page && "formatted" in page)}
       input={
         <>
           {where ? <Text color={serverColor(theme, hub, session)} bold>{`${where} `}</Text> : null}
@@ -474,7 +477,7 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
           <LineInput
             value={input}
             history={session.sent}
-            active={!switcher && !results && choosing === null}
+            active={!switcher && !results && !panel && choosing === null}
             escTaken={!!page}
             toEnd={drafts}
             width={width - 6 - (where ? where.length + 1 : 0) - (page && here ? displayWidth(here) + 1 : 0) - displayWidth(outside)}
@@ -514,6 +517,8 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
             setScroll(0);
           }}
         />
+      ) : panel ? (
+        <PanelView panel={panel} width={width} height={bodyH} active={choosing === null} onLeave={() => model.leavePanel()} onOpen={(open) => model.openLink(open)} />
       ) : page ? (
         <>
           <Page page={page} plugins={model.pluginNames} width={"formatted" in page ? width : mainW} height={bodyH - sugH} keys={choosing ? "off" : menuOpen ? "menu" : input ? "typing" : "all"} onClose={() => model.closePage()} tops={tops.current} />

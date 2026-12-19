@@ -52,7 +52,7 @@ export function Page({ page, plugins, width, height, keys, onClose, tops }: Prop
           {page.state}
         </Text>
       ) : null}
-      <Dim>{`↑↓ PgUp PgDn scroll · Esc close${last ? ` · ${Math.round((at / last) * 100)}%` : ""}`.padEnd(width).slice(0, width)}</Dim>
+      <Dim>{`↑↓ PgUp PgDn scroll · ${page.fill ? "Tab fill it in · " : ""}Esc close${last ? ` · ${Math.round((at / last) * 100)}%` : ""}`.padEnd(width).slice(0, width)}</Dim>
       {lines.slice(at, at + visible).map((l, i) => (
         <Text key={at + i} bold={l.heading} color={l.heading ? theme.accent : l.dim ? (theme.dim ?? "gray") : theme.text} wrap="truncate">
           {l.parts.length

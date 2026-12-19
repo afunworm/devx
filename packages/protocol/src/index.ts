@@ -592,7 +592,9 @@ export interface PluginInfo {
   access?: PluginAccess[];
   /** What its links may start with, besides http and https (/plugins allow-links). */
   links?: string[];
-  source?: { repo: string; ref: string | null; sha: string; previous: string | null; hosts: string[]; identity: boolean; settings: (PluginSetting & { set: boolean })[] };
+  source?: { repo: string; ref: string | null; sha: string; previous: string | null; hosts: string[]; identity: boolean; settings: (PluginSetting & { set: boolean; /** Not for secrets. */ value?: string })[] };
+  /** How to set it up, as Markdown. */
+  guide?: string;
 }
 
 export interface PluginAccess {
@@ -606,6 +608,9 @@ export interface PluginSetting {
   name: string;
   about: string;
   required: boolean;
+  /** Only false if the plugin says so: then its value is shown. */
+  secret?: boolean;
+  choices?: string[];
 }
 
 /** What an admin approves before a plugin from GitHub is installed or changed. The server keeps it for 10 minutes. */

@@ -125,7 +125,7 @@ Every value is text. Check it in `open`, and throw an error that says what's wro
 
 ### Guides
 
-Optional, /dev/x 1.2 or newer (older servers ignore it): how to set it up, step by step. `/connectors setup #channel` shows it on a page of its own, with what's missing and what's wrong. Without one, that page lists the missing settings.
+Optional, /dev/x 1.2 or newer (older servers ignore it): how to set it up, step by step. Since 1.5 the settings themselves are filled in in a panel (`/connectors set #channel`), which the chat draws from your list: choices to pick from, `yes` and `no` as a box to tick, secrets hidden. Tab goes from there to your guide and back. `/connectors setup #channel` shows it on a page of its own, with what's missing and what's wrong. Without one, that page lists the missing settings.
 
 ```js
 guides: [

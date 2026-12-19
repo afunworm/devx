@@ -5,6 +5,7 @@ import path from "node:path";
 import type { ClientMessage, Conversation, Message } from "@devx/protocol";
 import type { Api } from "./api.js";
 import { BUILT_IN } from "./commands.js";
+import { shownValue } from "./panel.js";
 import { ChatModel, helpLines } from "./model.js";
 import { THEMES } from "./themes.js";
 import type { SavedTheme, Theme } from "@devx/protocol";
@@ -721,6 +722,9 @@ test("/channels set bots: shows it, asks before all, works on the open one", asy
   };
   const m = await make(true);
   await m.submit("/channels set");
+  assert.equal(m.panel!.spec.title, "Settings of #hermes");
+  m.leavePanel();
+  await m.submit("/channels set bots");
   assert.match(allNotes(m), /#hermes, bots: auto .*\nRight now: a bot gets every message/);
   await m.submit("/channels set bots all");
   assert.match(lastNote(m), /Confirm with: \/channels yes/);
@@ -1025,15 +1029,62 @@ test("/settings: lists, changes, asks before deleting files, and hides keys", as
   const api = {
     history: async () => ({ messages: [], more: false }),
     commands: async () => ({ things: [] }),
+    adminPlugins: async () => ({ plugins: [{ name: "weather", url: "", enabled: true, commands: [], conflicts: [], guide: "## 1. Get a key", source: { repo: "", ref: null, sha: "abc", previous: null, hosts: [], identity: false, settings: [{ name: "API_KEY", about: "a key", required: true, set: false }, { name: "CITY", about: "where", required: false, secret: false, set: true, value: "Oslo" }] } }] }),
+    setPlugin: async (name: string, s: string, value: string | null) => (calls.push(`${name} ${s}=${value}`), {}),
+    connectors: async () => ({ connectors: [] }),
     settings: async () => ({ settings: [{ name: "upload-limit", set: false, value: "50 MB" }, { name: "giphy-key", secret: true, set: true, value: null }] }),
     setSetting: async (name: string, value: string | null) => (calls.push(`${name}=${value}`), { setting: name === "giphy-key" ? { name, secret: true, set: true, value: null } : { name, set: value !== null, value: value ?? "x" }, notes: ["a note"] }),
   } as unknown as Api;
-  const model = new ChatModel({ api, send: () => true, notify: () => {}, localFiles: false, clipboard: false });
+  const sent: ClientMessage[] = [];
+  const model = new ChatModel({ api, send: (m) => (sent.push(m), true), notify: () => {}, localFiles: false, clipboard: false });
   model.handleServer({ type: "hello", protocol: 2, user: { id: 1, username: "bryan", isAdmin: true }, conversations: [conv(1)], users: [] });
   model.open(1);
+  await tick();
+  sent.length = 0;
   const said = () => allNotes(model, 1);
   await model.submit("/settings");
-  assert.match(said(), /upload-limit +50 MB \(default\)\n +giphy-key +set \(hidden\)/);
+  const panel = () => model.panel!;
+  const field = (name: string) => panel().spec.rows.flatMap((r) => ("field" in r && r.field.name === name ? [r.field] : []))[0]!;
+  assert.deepEqual(panel().rows().map((r) => ("heading" in r ? `# ${r.heading}` : "field" in r ? r.field.name : `> ${r.link.name}`)), ["# You", "theme", "# #c1", "notifications", "topic", "bots", "# For everyone", "> server", "> plugin weather"]);
+  // Nothing is sent before it's saved, and leaving asks once
+  panel().set(field("topic"), "all of it");
+  panel().turn(field("notifications"));
+  assert.equal(panel().count, 2);
+  assert.equal(sent.length, 0);
+  assert.equal(model.leavePanel(), false);
+  assert.match(panel().note!.text, /2 changes aren't saved yet/);
+  await panel().save();
+  assert.deepEqual(sent.splice(0), [{ type: "topic", conversationId: 1, topic: "all of it" }, { type: "notify", conversationId: 1, level: "mentions" }]);
+  assert.equal(field("notifications").value, "mentions");
+  assert.deepEqual([panel().count, panel().note], [0, { text: "Saved.", bad: false }]);
+  // Back goes to where it was opened from
+  const links = () => panel().rows().flatMap((r) => ("link" in r ? [r.link] : []));
+  model.openLink(() => links()[0]!.open());
+  await tick();
+  assert.equal(panel().spec.title, "Settings of this server");
+  assert.deepEqual([shownValue(field("upload-limit"), "", false), shownValue(field("giphy-key"), "", false)], ["50 MB (default)", "set (hidden)"]);
+  model.leavePanel();
+  await tick();
+  assert.equal(panel().spec.title, "Settings");
+  model.openLink(() => links()[1]!.open());
+  await tick();
+  // A plugin's own: what doesn't say it isn't a secret is one
+  assert.deepEqual([panel().spec.state, field("API_KEY").secret, field("CITY").secret, field("CITY").value], ["missing: API_KEY", true, undefined, "Oslo"]);
+  panel().set(field("API_KEY"), "k1");
+  panel().set(field("CITY"), "");
+  assert.equal(shownValue(field("API_KEY"), "k1", true), "•••••• (new)");
+  await panel().save();
+  assert.deepEqual(calls.splice(0), ["weather API_KEY=k1", "weather CITY=null"]);
+  panel().spec.guide!();
+  assert.equal(model.page!.title, "Set up weather");
+  model.page!.fill!();
+  assert.equal(panel().spec.title, "Plugin weather");
+  model.leavePanel();
+  assert.equal(model.panel, null);
+  await model.submit("/settings server");
+  panel().set(field("giphy-key"), "");
+  panel().undo(field("giphy-key"));
+  assert.equal(panel().count, 0);
   await model.submit("/settings set upload-limit 100 MB");
   assert.match(said(), /a note/);
   await model.submit("/setting set upload-limit");
@@ -1543,7 +1594,7 @@ test("/channels set replies: in a channel, a group and a thread; who isn't an ad
   };
   assert.match(await at(2, "/channels set replies"), /Replies need a command in #support: .* stays here\. \/answer sends it\.\nChange it with \/channels set replies direct/);
   assert.match(await at(3, "/channels set replies"), /Replies are direct in #live: what you type in a conversation goes to the person outside\. \/team text stays here\.\nChange it with \/channels set replies command/);
-  assert.match(await at(2, "/channels set"), /bots: auto[^]*Replies need a command/);
+  await at(2, "/channels set");
   assert.deepEqual(calls, []);
   assert.match(await at(2, "/channels set replies direct"), /Replies are direct in #support/);
   assert.match(await at(3, "/channel set Replies COMMAND"), /Replies need a command in #live: .*\/answer sends it/);

@@ -37,14 +37,21 @@ export function Sidebar({ hub, width, height, choosing }: { hub: Hub; width: num
   });
   // Titles above conversations and people, where there's one server; its name, where there are several.
   const titles = blocks.length < 2 && !hub.several;
-  const heights = shares(height, blocks.map((b) => 1 + b.convs.length + b.persons.length + (titles && b.persons.length ? 1 : 0)));
+  // Some air between servers, unless there's hardly room for the lists themselves
+  const gap = blocks.length > 1 && height >= blocks.length * 6 ? 1 : 0;
+  const heights = shares(height - gap * (blocks.length - 1), blocks.map((b) => 1 + b.convs.length + b.persons.length + (titles && b.persons.length ? 1 : 0)));
   let number = 0;
   return (
     <Box flexDirection="column" width={width} height={height} borderStyle="single" borderTop={false} borderBottom={false} borderLeft={false} borderColor={theme.border}>
       {blocks.map((b, i) => {
         const first = number;
         number += b.model?.convs.length ?? 0;
-        return <Block key={b.session.serverUrl} {...b} hub={hub} titles={titles} width={inner} height={heights[i]!} first={first} choosing={choosing} />;
+        return (
+          <React.Fragment key={b.session.serverUrl}>
+            {gap && i ? <Text> </Text> : null}
+            <Block {...b} hub={hub} titles={titles} width={inner} height={heights[i]!} first={first} choosing={choosing} />
+          </React.Fragment>
+        );
       })}
     </Box>
   );

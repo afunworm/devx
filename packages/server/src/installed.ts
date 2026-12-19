@@ -3,9 +3,9 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
-import type { PluginApproval } from "@devx/protocol";
+import type { PluginApproval, PluginSetting } from "@devx/protocol";
 import { decrypt, encrypt, isKept, keyFor, newKeyId, secretOf } from "./key.js";
-import { cleanLine, MAX_ANSWER_BYTES, PLUGIN_NAME_RE, PluginError } from "./plugins.js";
+import { cleanLine, guideText, MAX_ANSWER_BYTES, PLUGIN_NAME_RE, PluginError } from "./plugins.js";
 import { type Files, Github, GithubError, parseRepo } from "./github.js";
 import { makeGrant } from "./sandbox/grant.js";
 import type { Load, Trouble } from "./sandbox/runner.js";
@@ -21,8 +21,10 @@ export interface Manifest {
   about: string;
   main: string;
   hosts: string[];
-  settings: { name: string; about: string; required: boolean }[];
+  settings: PluginSetting[];
   identity: boolean;
+  /** How to set it up. While it's read: the file that has it. */
+  guide?: string;
 }
 
 /** Reads and checks a manifest. Throws with what's wrong: one mistake is enough, since an admin decides by what it says. */
@@ -49,13 +51,16 @@ export function parseManifest(text: string, files: ReadonlySet<string>): Manifes
     return h;
   });
   const settings = list(m.settings, "settings").map((s, i) => {
-    const { name, about, required } = (s ?? {}) as Record<string, unknown>;
+    const { name, about, required, secret, choices } = (s ?? {}) as Record<string, unknown>;
     if (typeof name !== "string" || !/^[A-Z][A-Z0-9_]{1,39}$/.test(name)) return bad(`settings[${i}].name must be like API_KEY: A-Z, 0-9 and _`);
     if (/^(PORT|PATH|HOME|SHELL|USER|TMPDIR|NO_COLOR|(DEVX|DENO|NODE|NPM|LD|SSL|V8)_.*|.*_PROXY)$/.test(name)) return bad(`settings[${i}].name can't be ${name}`);
-    return { name, about: line(about, `settings[${i}].about`), required: flag(required, `settings[${i}].required`, true) };
+    const some = choices === undefined ? null : Array.isArray(choices) && choices.length && choices.length <= 20 && choices.every((c) => typeof c === "string" && /^[\w.-]{1,40}$/.test(c)) ? (choices as string[]) : bad(`settings[${i}].choices must be a list of words, at most 20`);
+    if (some && secret !== false) bad(`settings[${i}].choices needs "secret": false`);
+    return { name, about: line(about, `settings[${i}].about`), required: flag(required, `settings[${i}].required`, true), ...(flag(secret, `settings[${i}].secret`, true) ? {} : { secret: false }), ...(some ? { choices: some } : {}) };
   });
   for (const [what, names] of [["hosts", hosts], ["settings", settings.map((s) => s.name)]] as const) if (new Set(names).size !== names.length) bad(`the same one is in "${what}" twice`);
-  return { name: m.name as string, about: line(m.about, "about"), main: m.main as string, hosts, settings, identity: flag(m.identity, "identity", false) };
+  if (m.guide !== undefined && (typeof m.guide !== "string" || !m.guide.endsWith(".md") || !files.has(m.guide))) bad(`"guide" must be an .md file in the repository`);
+  return { ...(m.guide ? { guide: m.guide as string } : {}), name: m.name as string, about: line(m.about, "about"), main: m.main as string, hosts, settings, identity: flag(m.identity, "identity", false) };
 }
 
 // --------------------------------------------------------------- settings
@@ -140,16 +145,20 @@ export class Installed {
     }
   }
 
-  private settings(p: RepoPlugin): { env: Record<string, string>; missing: string[] } {
+  private settings(p: RepoPlugin): { env: Record<string, string>; missing: string[]; shown: Record<string, string> } {
     const env: Record<string, string> = {};
+    const shown: Record<string, string> = {};
     const missing: string[] = [];
     for (const s of p.manifest.settings) {
       const data = this.store.pluginSetting(p.id, s.name);
-      const value = data && decrypt(this.key, `${p.id} ${s.name}`, data);
+      // Only what was saved as not a secret may be shown: an update can't turn a key that's here into one of those
+      const open = data && decrypt(this.key, `${p.id} ${s.name} shown`, data);
+      const value = open || (data && decrypt(this.key, `${p.id} ${s.name}`, data));
+      if (open && s.secret === false) shown[s.name] = open;
       if (value) env[s.name] = value;
       else if (s.required || data) missing.push(s.name);
     }
-    return { env, missing };
+    return { env, missing, shown };
   }
 
   /** A signed request to a plugin, like `post` for those with an address. Starts the plugin if it isn't running. */
@@ -198,7 +207,8 @@ export class Installed {
   private manifestIn(files: Files): Manifest {
     const text = files[MANIFEST] ?? files["devchat-plugin.json"]; // its name before /dev/x
     if (!text) throw new GithubError(`That repository isn't a plugin for this chat: it has no ${MANIFEST}`);
-    return parseManifest(text.toString("utf8"), new Set(Object.keys(files)));
+    const m = parseManifest(text.toString("utf8"), new Set(Object.keys(files)));
+    return m.guide ? { ...m, guide: guideText(files[m.guide]!.toString("utf8")) ?? undefined } : m;
   }
 
   private propose(p: Omit<Pending, "at" | "approval">, approval: Omit<PluginApproval, "id" | "about" | "hosts" | "settings" | "identity">): PluginApproval {
@@ -289,14 +299,15 @@ export class Installed {
     this.store.setRepoToken(pluginId, encrypt(this.key, `${pluginId} token`, token));
   }
   setSetting(pluginId: number, name: string, value: string | null): void {
-    this.store.setPluginSetting(pluginId, name, value === null ? null : encrypt(this.key, `${pluginId} ${name}`, value));
+    const shown = this.store.repoPlugin(pluginId)?.manifest.settings.find((s) => s.name === name)?.secret === false;
+    this.store.setPluginSetting(pluginId, name, value === null ? null : encrypt(this.key, `${pluginId} ${name}${shown ? " shown" : ""}`, value));
   }
 
-  /** For admins. Says whether a setting has a value, never which. */
+  /** For admins. Says whether a secret has a value, never which. */
   source(p: RepoPlugin) {
     const { hosts, identity, settings } = p.manifest;
-    const { env } = this.settings(p);
-    return { repo: p.repo, ref: p.ref, sha: p.sha, previous: this.store.repoPlugin(p.id, "previous")?.sha ?? null, hosts, identity, settings: settings.map((s) => ({ ...s, set: s.name in env })) };
+    const { env, shown } = this.settings(p);
+    return { repo: p.repo, ref: p.ref, sha: p.sha, previous: this.store.repoPlugin(p.id, "previous")?.sha ?? null, hosts, identity, settings: settings.map((s) => ({ ...s, set: s.name in env, ...(s.name in shown ? { value: shown[s.name]! } : {}) })) };
   }
 }
 

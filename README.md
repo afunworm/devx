@@ -74,8 +74,8 @@ Opening http://devx.internal in a browser shows the install steps.
 
 ### Settings
 
-Admins change these in the chat, for that server only. They work at once, without a restart. `/settings` lists them, `/settings set upload-limit 100`
-changes one, `/settings unset upload-limit` goes back to the default. Setting up a new server asks for the most important ones.
+Admins change these in the chat, for that server only. They work at once, without a restart. `/settings server` shows them in a panel, `/settings set upload-limit 100`
+changes one directly, `/settings unset upload-limit` goes back to the default. Setting up a new server asks for the most important ones.
 
 | Setting | Default | |
 |---|---|---|
@@ -230,7 +230,8 @@ Lists and help open on their own screen. You can type below it, and it stays unt
 | `/gif <words>`, `/gif <GIPHY link>` | find and send a GIF (searching needs an admin to `/settings set giphy-key`; free at https://developers.giphy.com) |
 | `/bots`, `/bots remove <name>` | bots: list them, take one out of this conversation. Admins: `/bots create\|token\|delete <name>` |
 | `/channels clear #name` | admins: delete everything in a channel, for everyone: messages, files and threads. Nothing stays in their place. It says how much that is and asks first; there's no undo |
-| `/channels set`, `/groups set` | what bots read in the open one, and how replies to people outside work. Admins: `/channels set bots all\|mentions\|auto`, `/channels set replies direct\|command` |
+| `/settings` | a panel with everything you can change: theme, notifications, this channel; for admins also the server, connectors and plugins. ↑↓ move, Space or ←→ choose, Enter types, Ctrl+S saves all of it, Tab shows how to set it up, Esc goes back |
+| `/channels set`, `/groups set` | the same for the open one only: notifications, topic, what bots read, how replies to people outside work. Admins, directly: `/channels set bots all\|mentions\|auto`, `/channels set replies direct\|command` |
 | `/post` | share the last plugin answer you got here with everyone in the conversation |
 | `/open`, `/open 3`, `/open name` | open a conversation that came in from outside (see [Connectors](#connectors)), or a thread by name. The numbers show while you type it: next to the messages, or as a list if you're in a thread |
 | `/team text` | in a conversation with someone outside: only for the people here |
@@ -324,7 +325,7 @@ a chat admin, in a channel or private group that's for this mailbox (everyone wh
 /connectors
 ```
 
-**`/connectors setup #support` shows all the steps in the chat**, for your provider and with your values filled in: what to click, what to
+**`/connectors set #support` opens a panel with all its settings**, and Tab there shows the steps. **`/connectors setup #support` shows all the steps in the chat**, for your provider and with your values filled in: what to click, what to
 copy, and what to do when something doesn't work. The page takes the whole window, comes back after each command, and says at the top whether it
 works. In the web app every command has a copy button.
 
@@ -433,7 +434,7 @@ To turn it off, take that line out and run
 
 - **You approve first.** The chat shows the repository, the exact commit, its web addresses, its settings, and whether it wants to know people's SSO identity. Then `/plugins yes`.
 - **Nothing updates by itself.** `/plugins update weather` shows what changed and warns when it asks for more. `/plugins rollback weather` goes back.
-- **Settings** like API keys: `/plugins set weather API_KEY` asks for the value with a hidden input. They're stored encrypted with `ENCRYPTION_KEY`, given to that plugin only, and never shown again.
+- **Settings** like API keys: `/plugins set weather` opens a panel with them, `/plugins set weather API_KEY` asks for one with a hidden input. They're stored encrypted with `ENCRYPTION_KEY` and given to that plugin only. Secrets are never shown again.
 - **Private repositories:** add `private` after the address; it asks for a token that can read it.
 - **Each plugin** is a process of its own, without files, with a memory limit. Still, only install code you trust: it can send what people type in its commands, and its settings, to the hosts you approved.
 

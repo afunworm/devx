@@ -8,5 +8,6 @@ export { blocksOf, parseMarkdown, tableWidth, type Block, type Span } from "./ma
 export { people, write } from "./people.js";
 export { buildItems, type Item } from "./items.js";
 export { isHeading, pageBlocks } from "./page.js";
+export { isSwitch, type Field, type Panel } from "./panel.js";
 export { ChatModel, type Results } from "./model.js";
 export { DEFAULT_THEME, isLight, THEMES, type Theme } from "./themes.js";

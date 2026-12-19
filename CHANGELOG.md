@@ -2,6 +2,14 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.5.0 (2026-12-19)
+
+- **`/settings` is a panel now**, for everyone: your theme and notifications, the channel's topic and bots, and for admins the server, connectors and plugins. Arrow keys to move, Space or ←→ to choose, Enter to type, Ctrl+S to save everything together. In the web app it's a form.
+- **Straight to the right one:** `/settings server`, `/channels set`, `/connectors set #support` and `/plugins set weather`. The commands with a value after them still work.
+- **Tab shows the steps** for setting up a connector or plugin, and goes back to the panel to fill it in.
+- For plugin authors: settings can have choices, be visible instead of hidden, and come with a guide. See the plugin docs.
+- **Some space between servers** in the sidebar, when several are shown.
+
 ## 1.4.0 (2026-12-19)
 
 - **An email channel now shows what's left to do.** Each email has one line: `●` you haven't read it, `↩ mary` Mary answered, `→ bryan` it's assigned to Bryan. Once it's archived, its line is gone for everyone, until they write again. `/threads` and `/search` still find it. Other connectors work the same way.

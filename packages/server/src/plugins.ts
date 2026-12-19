@@ -100,6 +100,10 @@ function versioned(body: unknown): Record<string, unknown> {
   return body;
 }
 
+const MAX_GUIDE = 12_000;
+/** How to set it up, as Markdown. Null: there's nothing in it, or too much. */
+export const guideText = (v: string): string | null => (v.trim() && v.length <= MAX_GUIDE ? v.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "") : null);
+
 /** The commands in an answer to `describe`. One mistake makes it invalid: a name that's merely misspelled must not count as given up. */
 export function parseDescribe(body: unknown): Described[] {
   const bad = (what: string): never => {
@@ -332,9 +336,17 @@ export class PluginHost {
     return this.installed ? this.installed.call(plugin, body, signature, timeoutMs) : Promise.reject(new PluginError("unavailable", "this server isn't set up for plugins from GitHub"));
   }
 
+  /** What plugins that run elsewhere say about setting them up. Asked for again after a restart. */
+  private readonly guides = new Map<number, string>();
+
   async describe(plugin: PluginRecord, user: PluginUser | null): Promise<Described[]> {
     try {
-      const things = parseDescribe(await this.call(plugin, { type: "describe", user }, this.limits.describeMs ?? DESCRIBE_MS));
+      const answer = await this.call(plugin, { type: "describe", user }, this.limits.describeMs ?? DESCRIBE_MS);
+      const things = parseDescribe(answer);
+      const { guide } = answer as { guide?: unknown };
+      const text = typeof guide === "string" ? guideText(guide) : null;
+      if (text) this.guides.set(plugin.id, text);
+      else this.guides.delete(plugin.id);
       this.failed.delete(plugin.id);
       return things;
     } catch (err) {
@@ -373,16 +385,20 @@ export class PluginHost {
         .map(async (p) => {
           const repo = p.sha === null ? null : this.store.repoPlugin(p.id);
           const source = repo && this.installed ? { source: this.installed.source(repo) } : {};
-          if (quick || !p.enabled) return { name: p.name, conflicts: [], ...source };
+          const guide = () => {
+            const text = repo?.manifest.guide ?? this.guides.get(p.id);
+            return text ? { guide: text } : {};
+          };
+          if (quick || !p.enabled) return { name: p.name, conflicts: [], ...source, ...guide() };
           const t0 = Date.now();
           try {
             const { conflicts } = await this.refresh(p);
             const ms = Date.now() - t0;
             const offline = repo?.manifest.hosts.length && !(await this.installed!.health()).gateway;
-            return { name: p.name, ms, conflicts, ...source, ...(offline ? { problem: "it answers, but can't reach the web: plugin_gateway isn't running" } : {}) };
+            return { name: p.name, ms, conflicts, ...source, ...guide(), ...(offline ? { problem: "it answers, but can't reach the web: plugin_gateway isn't running" } : {}) };
           } catch (err) {
             if (!(err instanceof PluginError)) throw err;
-            return { name: p.name, problem: err.message, conflicts: [], ...source };
+            return { name: p.name, problem: err.message, conflicts: [], ...source, ...guide() };
           }
         }),
     );

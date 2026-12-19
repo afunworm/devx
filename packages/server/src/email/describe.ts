@@ -21,7 +21,7 @@ export const settings: Setting[] = [
   { name: "signature", about: "below each email; {user} is who sent it, \\n a new line", example: "Regards, {user}\\nAcme Support" },
   { name: "mark-read", about: "when an email counts as read in the mailbox", choices: ["opened", "answered", "always", "never"], default: "opened" },
   { name: "days-back", about: "also bring in emails of the last days, up to 30", example: "3" },
-  { name: "archive", about: "no: /archive leaves the emails in the inbox", choices: ["yes", "no"] },
+  { name: "archive", about: "whether /archive also archives the emails in the mailbox; it does if this isn't set", choices: ["yes", "no"], default: "yes" },
 ];
 
 export const commands = {

@@ -10,6 +10,8 @@ export type Page = {
   state?: string;
   /** What /connectors setup is about: this conversation. */
   setup?: number;
+  /** Tab: to a panel where it's filled in. */
+  fill?(): void;
 } & ({ markdown: string } | Formatted | PageText);
 
 /** With all the formatting of messages. It takes the whole window, so that commands can be copied from it. */

@@ -131,6 +131,7 @@ Others that support terminal hyperlinks (OSC 8), like GNOME Terminal, kitty, Wez
 
 ### Limits
 
+- An answer to `describe` can have `"guide"` next to `things`: Markdown, up to 12000 characters, for admins, about setting up your app (/dev/x 1.5 or newer; older servers ignore it). `/plugins setup dice` shows it. Put no secrets in it.
 - `describe` must answer within 3 seconds, `run` within 10. For longer work, answer that it started, with a link.
 - A run is never sent twice. After a timeout the person is told that it may still have been done.
 - An answer over 64 KB is refused. Text is cut after 4000 characters or 100 lines, and the person sees that it was.
@@ -325,7 +326,8 @@ The repository has your program and a `devx-plugin.json`, both reached from its 
 - `name`: 2 to 24 characters, `a-z`, `0-9` and `-`, a letter first.
 - `main`: the file to run, `.js`, `.mjs` or `.ts`. It may import other files of the repository.
 - `hosts`: the public names it needs, exactly, at most 10. No `*`, ports or IP addresses.
-- `settings`: values that an admin types in the chat, at most 10. Your program gets them as environment variables. `required` is true unless you say false: until it's set, the plugin doesn't run.
+- `settings`: values that an admin types in the chat, at most 10. Your program gets them as environment variables. `required` is true unless you say false: until it's set, the plugin doesn't run. Every setting is a secret, typed hidden and never shown again, unless it has `"secret": false`. Then its value is shown, and it can have `"choices": ["c", "f"]`: up to 20 words of letters, digits, `.`, `_` and `-`, to pick from (`yes` and `no`: a box to tick). Both need /dev/x 1.5; older servers treat everything as a secret.
+- `guide` (optional, /dev/x 1.5): a Markdown file in the repository, like `"SETUP.md"`, that says how to set it up: where to get the key, what to click. Up to 12000 characters. `/plugins setup weather` shows it, and the admin goes from there to the settings. The panel is the chat's own: you only describe the settings.
 - `identity`: true if you need `sso` and `ssoVerified`. Without it you only get `username`, `sso` is null and `ssoVerified` false. The admin is warned about it, so ask only if you need it.
 
 An admin installs it with `/plugins install https://github.com/someone/weather` (add `/tree/branch` for a branch, or `private` after it for a private repository), sees what it asks for, and confirms.
@@ -345,7 +347,8 @@ An admin installs it with `/plugins install https://github.com/someone/weather` 
 It stays at the exact commit that was approved. `/plugins update weather` gets the newest commit of the branch, shows what changed, and warns if it asks for more than before. Nothing changes until an admin confirms.
 
 - `/plugins rollback weather`: back to the version before, also when GitHub is down
-- `/plugins set weather API_KEY`: asks for a setting, hidden. `/plugins unset weather API_KEY` forgets it. Nobody can read it back in the chat
+- `/plugins set weather`: all its settings in a panel. `/plugins set weather API_KEY` asks for one, hidden. `/plugins unset weather API_KEY` forgets it. Nobody can read a secret back in the chat
+- `/plugins setup weather`: your guide, if there is one
 - `/plugins github-token weather`: a new token for a private repository
 
 Installed plugins don't need GitHub: their code is kept in the chat server's database.
