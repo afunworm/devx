@@ -92,6 +92,16 @@ test("two servers at once: live on both, and whatever is typed goes to the open 
     hub.cycle(1);
     assert.equal(hub.active, home, "with one server in the sidebar, Tab stays there");
 
+    // In the sidebar, Tab goes on to the people without a private chat, and makes none
+    const seen: string[] = [];
+    let at = hub.cycleAll(1, null);
+    for (; at && seen.length < 9; at = hub.cycleAll(1, at)) seen.push(at.name);
+    assert.ok(seen.includes("alex"), seen.join());
+    assert.deepEqual([at, hub.active, home.chat!.model.current], [null, home, 1], "then back to the first conversation");
+    assert.equal(hub.cycleAll(-1, null)?.name, seen.at(-1), "and backwards");
+    assert.equal(hub.cycleAll(-1, { session: home, name: seen[0]! }), null);
+    assert.ok(!home.chat!.model.convs.some((c) => c.type === "dm"));
+
     // The theme is this device's
     await home.chat!.model.submit("/theme amber");
     assert.deepEqual([hub.theme, work.chat!.model.theme, t.config().theme], ["amber", "amber", "amber"]);

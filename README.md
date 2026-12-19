@@ -194,7 +194,7 @@ every time. Keys can also be added from elsewhere: `devx keys add "<key>"`.
 | Enter | send (pasted multi-line text stays multi-line) |
 | Ctrl+K | fuzzy switcher: conversations, people (start a dm), channels (join) |
 | Tab | complete a `/command`, `@name` or `#channel` (↑/↓ picks, Esc closes the list); otherwise the next conversation |
-| Alt+↑/↓, Shift+Tab | previous / next conversation |
+| Alt+↑/↓, Shift+Tab | previous / next conversation, then the people you haven't written with yet: Enter opens that chat |
 | Alt+1..9 | jump to conversation N |
 | Ctrl+P | people in the sidebar: ↑/↓, Tab or a letter, Enter opens a dm |
 | F2, F3 | with several servers: the next one; all of them or one in the sidebar |
@@ -239,6 +239,16 @@ Lists and help open on their own screen. You can type below it, and it stays unt
 | `/search <words>`, `/search here <words>` | full-text search. ↑/↓ and Enter open a result at that message, Esc goes back to the results, and once more to where you were |
 | `/clear`, `/help`, `/quit` | |
 | `//text` | send a message that starts with `/` |
+
+### Formatting
+
+Markdown works in messages, in the terminal and the web app: `**bold**`, `*italic*`, `` `code` ``, code blocks between lines of three backticks, lists, quotes, tables and `[text](https://…)`. A link always shows where it really goes.
+
+- **Put commands and paths in backticks.** Nothing in there is changed.
+- **`_` and `#` stay as typed** in people's messages, so `__init__.py` and `# restart nginx` are safe. Bots can use them too.
+- **Only the display changes.** The message is kept as it was sent: `/edit`, search and copying in the web app have the original.
+- Several lines: paste them, or Shift+Enter in the web app. A table that doesn't fit the window is shown as a few lines for each row.
+- Emails, plugins' answers and replies that leave the chat aren't formatted.
 
 ## Bots
 

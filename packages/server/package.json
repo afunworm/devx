@@ -1,6 +1,6 @@
 {
   "name": "server",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "/dev/x server: HTTP + WebSocket + SQLite",
@@ -16,7 +16,7 @@
   "dependencies": {
     "@devx/protocol": "1.0.0",
     "better-sqlite3": "^12.11.1",
-    "devx": "1.0.1",
+    "devx": "1.1.0",
     "imapflow": "2.12.2",
     "mailparser": "3.15.2",
     "nodemailer": "10.6.3",

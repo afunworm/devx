@@ -1,7 +1,7 @@
 // /dev/x in the browser, for phones: the terminal's look, with one panel at a time.
 // The chat itself (state, commands, suggestions) is the terminal client's ChatModel.
 import { formatBytes, type FileInfo, type GifHit, type Message } from "@devx/protocol";
-import { Api, buildItems, ChatModel, choices, formatTime, gifName, isHeading, linkify, detailLines, outMarks, pageBlocks, people, write, splitCommands, splitNames, userColor, type Choice, type ChoiceChannel, type ConnState, type Item } from "devx/web";
+import { Api, blocksOf, buildItems, tableWidth, type Block, type Span, ChatModel, choices, formatTime, gifName, isHeading, linkify, detailLines, outMarks, pageBlocks, people, write, splitCommands, splitNames, userColor, type Choice, type ChoiceChannel, type ConnState, type Item } from "devx/web";
 import { copyText, h, sync } from "./dom.js";
 import { login } from "./login.js";
 import { Socket } from "./socket.js";
@@ -266,9 +266,43 @@ function chat() {
   const linked = (body: string, plain: (t: string) => Node[] = (t) => [document.createTextNode(t)], links?: string[]): Node[] =>
     linkify(body, links).flatMap((part): Node[] => (part.url ? [h("a", { href: part.url, ...(/^https?:/i.test(part.url) ? { target: "_blank" } : {}) /* others open a program: no empty tab */, rel: "noreferrer noopener", text: part.text })] : plain(part.text)));
   const text = (body: string): Node[] =>
-    linked(body, (t) =>
-      splitNames(t, model.users).map((p) => (p.who === model.me ? h("mark", { text: p.text }) : p.who ? h("span", { class: "at", text: p.text }) : document.createTextNode(p.text))),
-    );
+    linked(body, names);
+
+  const names = (t: string): Node[] =>
+    splitNames(t, model.users).map((p) => (p.who === model.me ? h("mark", { text: p.text }) : p.who ? h("span", { class: "at", text: p.text }) : document.createTextNode(p.text)));
+  const span = (s: Span): Node => {
+    const inner: (Node | string)[] = s.url ? [h("a", { href: s.url, target: "_blank", rel: "noreferrer noopener", text: s.text })] : s.code || s.dim ? [s.text] : names(s.text);
+    const look = s.code ? h("code", {}, ...inner) : s.dim ? h("span", { class: "dim" }, ...inner) : h("span", {}, ...inner);
+    const italic = s.italic ? h("em", {}, look) : look;
+    return s.bold ? h("strong", {}, italic) : italic;
+  };
+  /** A message's formatting. Only text and these elements: nothing in it is ever HTML. */
+  const block = (b: Block): HTMLElement => {
+    switch (b.kind) {
+      case "code":
+        return h("div", { class: "code" }, b.lang && h("div", { class: "dim", text: b.lang }), h("pre", { text: b.text }));
+      case "rule":
+        return h("hr", {});
+      case "item": {
+        const el = h("div", { class: "item" }, h("span", { text: b.mark }), h("div", {}, ...b.spans.map(span)));
+        el.style.paddingLeft = `${b.indent}ch`;
+        return el;
+      }
+      case "table":
+        return h(
+          "div",
+          { class: `table${tableWidth(b) > 38 ? " wide" : ""}` },
+          h(
+            "table",
+            {},
+            h("thead", {}, h("tr", {}, ...b.head.map((c, i) => h("th", { class: b.right[i] ? "right" : "" }, ...c.map(span))))),
+            h("tbody", {}, ...b.rows.map((r) => h("tr", {}, ...r.map((c, i) => h("td", { class: b.right[i] ? "right" : "" }, h("b", { class: "col", text: `${b.head[i]!.map((s) => s.text).join("")}: ` }), ...c.map(span)))))),
+          ),
+        );
+      default:
+        return h("div", { class: b.kind }, ...(b.spans.length ? b.spans.map(span) : [h("br", {})]));
+    }
+  };
 
   const command = (t: string) =>
     h("button", { class: "cmd", type: "button", text: t, on: { click: () => insert(/ yes$/.test(t) ? t : `${t} `) } });
@@ -306,6 +340,7 @@ function chat() {
         const m = item.m;
         const out = outMarks(m);
         const above = detailLines(m);
+        const blocks = blocksOf(m, model.bots);
         const plain = !!m.plugin || !!m.out || !!m.outside; // an @name in it calls nobody
         if (m.kind === "system") return h("div", { class: "sys", text: `${formatTime(m.createdAt)} · ${m.body}` });
         const who = h(
@@ -322,7 +357,7 @@ function chat() {
           n !== undefined && h("b", { class: "num", text: String(n) }),
           above && h("div", { class: "above" }, above.title && h("b", { text: above.title }), ...above.rest.map((l) => h("div", { class: "dim", text: l }))),
           m.file && m.team && h("div", { class: "body" }, h("span", { class: "team", text: "team only:" })),
-          m.file ? fileNode(m.file) : h("div", { class: "body" }, out && h("span", { class: out.team ? "team" : "to", text: out.to }), ...(plain ? linked(m.body, undefined, m.links) : text(m.body)), out?.state && h("span", { class: out.failed ? "failed" : "dim", text: out.state }), m.plugin && h("span", { class: "dim", text: ` ✓ ${m.plugin}` }), !m.plugin && !m.out && m.editedAt && h("span", { class: "dim", text: " (edited)" })),
+          m.file ? fileNode(m.file) : h("div", { class: "body" }, out && h("span", { class: out.team ? "team" : "to", text: out.to }), ...(blocks ? blocks.map(block) : plain ? linked(m.body, undefined, m.links) : text(m.body)), out?.state && h("span", { class: out.failed ? "failed" : "dim", text: out.state }), m.plugin && h("span", { class: "dim", text: ` ✓ ${m.plugin}` }), !m.plugin && !m.out && m.editedAt && h("span", { class: "dim", text: " (edited)" })),
           !!m.threadId && h("button", { class: "cmd", type: "button", text: "open", on: { click: () => void model.openThread(m.threadId!) } }),
         );
         onLongPress(node, () => messageMenu(m.id));

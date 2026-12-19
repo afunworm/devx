@@ -21,7 +21,42 @@ curl -H "Authorization: Bearer $DEVX_TOKEN" {{BASE}}/api/me
 - A channel or group can have threads, each for one request. Someone brings the bot into a thread by mentioning it there once (or it's in every new one, if an admin allowed everything in the channel). From then on it gets every message in that thread, without a mention.
 - It never gets messages from other bots.
 - It can post 30 times a minute (messages, edits and files together). Beyond that: HTTP 429, so wait and try again.
-- A message has 1 to 4000 characters. The chat is a terminal: plain text, no Markdown. Links become clickable.
+- A message has 1 to 4000 characters, formatting included. Markdown is shown, see "Formatting".
+
+## Formatting
+
+Since /dev/x 1.1, people see a bot's Markdown formatted, in the terminal and in the web app. Just send it as the message's text: there is nothing to turn on. Older clients show it as it was sent.
+
+What works:
+
+- **Bold** with two stars, *italic* with one. Underscores work too.
+- Code between backticks, and code blocks between lines of three backticks, with the language after the first three if you like. Nothing in code is changed, so put commands, paths and file names in it.
+- Headings with #. They all look the same: one bold line.
+- Lists with -, * or 1. and lists in lists, indented with spaces. Quotes with >. A line with --- becomes a line.
+- Links like [the invoice](https://example.com/1042). Only http and https, and the real address is always shown after the text. A plain address becomes clickable by itself.
+- Tables, as in the example below. :--- and ---: align a column.
+
+A table, as you send it:
+
+```
+| Server | Status | Free |
+|--------|--------|-----:|
+| web-1  | ok     | 41 GB |
+| db-1   | **full** | 0 GB |
+```
+
+What doesn't: HTML, pictures (upload the file instead), footnotes, task boxes, ~~strikethrough~~ and emoji names like :tada:. They're shown as you sent them.
+
+Good to know:
+
+- The window can be narrow: a terminal next to a list, or a phone. A table that doesn't fit is shown as one line for each cell, like "Status: ok". So prefer 2 to 4 short columns, and the most important one first.
+- Every line break is kept, so don't wrap paragraphs yourself.
+- For a character that should stay as it is, put a backslash before it, like \*, or use code.
+- What you show while working (progress) is plain text. Only the message itself is formatted.
+- @names in code aren't highlighted, but they still notify that person.
+- People's own messages are formatted too, except underscores and #, which stay as typed. You always get the text as it was sent.
+
+For an AI, this is enough as an instruction: "You can use Markdown: bold, lists, code blocks, links and small tables with 2 to 4 short columns. No HTML and no images. Keep answers short."
 
 ## Choose a way
 

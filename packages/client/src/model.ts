@@ -33,6 +33,7 @@ import {
   type ServerMessage, repliesText,
 } from "@devx/protocol";
 import type { Api, ApiError } from "./api.js";
+import { withoutMarks } from "./markdown.js";
 import { textRows, type Page } from "./page.js";
 import type { ConnState } from "./connection.js";
 import { formatTime, mentions, VIEWABLE, shortName } from "./format.js";
@@ -1196,7 +1197,8 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
       if (mine || isCurrent) c.lastReadMessageId = Math.max(c.lastReadMessageId, m.id);
       return this.changed();
     }
-    const mentionsMe = !m.plugin && !m.out && !m.outside && mentions(m.body, this.me);
+    const mentionable = !m.plugin && !m.out && !m.outside;
+    const mentionsMe = mentionable && mentions(m.body, this.me);
     if (isCurrent) {
       c.lastReadMessageId = m.id;
       this.deps.send({ type: "read", conversationId: m.conversationId, messageId: m.id });
@@ -1210,7 +1212,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     if (wanted && !watching) {
       const where = this.label(c);
       const title = c.type === "dm" ? m.username : `${m.username} in ${where}`;
-      this.deps.notify(mentionsMe ? `${title} (mentioned you)` : title, m.file ? `📎 ${m.file.name}` : m.body);
+      this.deps.notify(mentionsMe ? `${title} (mentioned you)` : title, m.file ? `📎 ${m.file.name}` : mentionable ? withoutMarks(m.body, this.bots.has(m.username)) : m.body);
     }
     this.changed();
   }

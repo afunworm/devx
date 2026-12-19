@@ -6,6 +6,7 @@ import { Api } from "./api.js";
 import { loadConfig, saveConfig, type ClientConfig } from "./config.js";
 import { Connection } from "./connection.js";
 import { ChatModel, type ModelDeps, type ServerBook } from "./model.js";
+import { people } from "./people.js";
 import { findServer, hostOf, knownServers, nameOf, putLogin, removeServer, renameServer, serverAddress } from "./servers.js";
 import { SignInFlow, type SignedIn } from "./signin.js";
 import { cleanList, described, localList, merge, type SyncState } from "./sync.js";
@@ -202,6 +203,22 @@ export class Hub extends EventEmitter<{ change: []; quit: [] }> {
     if (!list.length) return;
     const at = list.findIndex((x) => x.session === this.active && x.c.id === this.active.chat?.model.current);
     this.goTo(at < 0 ? (step > 0 ? 0 : list.length - 1) : (at + step + list.length) % list.length);
+  }
+  /**
+   * Tab where people are in view: also goes to the ones you have no private chat with yet. Those are only returned, to be picked
+   * with Enter: opening a chat makes it, and nobody should get an empty one because someone pressed Tab.
+   */
+  cycleAll(step: number, from: { session: Session; name: string } | null): { session: Session; name: string } | null {
+    const ring = this.shown.flatMap((session): { session: Session; id?: number; name?: string }[] => {
+      const model = session.chat?.model;
+      return model ? [...model.convs.map((c) => ({ session, id: c.id })), ...people(model).filter((p) => !p.dm).map((p) => ({ session, name: p.name }))] : [];
+    });
+    if (!ring.length) return null;
+    const at = ring.findIndex((x) => (from ? x.session === from.session && x.name === from.name : x.session === this.active && x.id !== undefined && x.id === this.active.chat?.model.current));
+    const x = ring[at < 0 ? (step > 0 ? 0 : ring.length - 1) : (at + step + ring.length) % ring.length]!;
+    if (x.name !== undefined) return { session: x.session, name: x.name };
+    this.activate(x.session, x.id);
+    return null;
   }
   goTo(index: number): void {
     const x = this.order()[index];

@@ -20,8 +20,10 @@ function around<T>(list: T[], at: number, rows: number): T[] {
   return list.slice(start, start + rows);
 }
 
-/** Someone picked with Ctrl+P and the arrow keys. */
+/** Someone picked with Ctrl+P and the arrow keys, or with Tab. */
 export interface Choosing {
+  /** With Tab, which then goes on to the conversations. */
+  tab?: boolean;
   session: Session;
   name: string;
 }
@@ -92,7 +94,7 @@ function Block({ session, model, convs, persons, hub, titles, width, height, fir
       {model
         ? around(convs, convs.findIndex((c) => c.id === model.current), convRows).map((c) => <Row key={c.id} c={c} model={model} first={first} width={width} active={c.id === open} />)
         : null}
-      {middle ? choosing ? <Text color={theme.accent} bold>{line(" ↑↓ Enter, Esc")}</Text> : <Dim bold>{line(` People, ${online} online`)}</Dim> : null}
+      {middle ? choosing ? <Text color={theme.accent} bold>{line(choosing.tab ? " Enter: write them" : " ↑↓ Enter, Esc")}</Text> : <Dim bold>{line(` People, ${online} online`)}</Dim> : null}
       {model
         ? around(persons, persons.findIndex((p) => (chosen !== null ? p.name === chosen : p.dm?.id === model.current)), peopleRows).map((p) => (
             <Row key={`@${p.name}`} c={p.dm} person={p} model={model} first={first} width={width} active={chosen !== null ? p.name === chosen : !!p.dm && p.dm.id === open} />

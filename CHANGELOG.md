@@ -2,6 +2,15 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.1.0 (2026-12-19)
+
+- **Formatting in messages:** `**bold**`, `*italic*`, code in backticks, code blocks, lists, quotes, tables and links like `[text](https://example.com)`. In the terminal and the web app, for people and bots.
+- A table that doesn't fit your window is shown as a few lines for each row, so it stays readable on a phone.
+- A link always shows where it really goes.
+- Put commands in backticks: nothing in there is changed. Underscores and `#` stay as you type them, so `__init__.py` is safe. Bots can use those for formatting too.
+- **Tab also goes to people you haven't written with yet.** They're highlighted, and Enter opens the chat.
+- `/edit` and search still have the text as it was typed. Emails and plugins' answers look as before.
+
 ## 1.0.1 (2026-12-19)
 
 - `/export` can be turned off: set `ALLOW_EXPORT=no` in the server's environment and deploy again. Then it's not in the help or the suggestions, and the server refuses it. `/export undo` still works.

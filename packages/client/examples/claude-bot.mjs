@@ -10,7 +10,7 @@ const bot = new Bot();
 
 const SYSTEM = `You are a helpful assistant in a company's internal terminal chat.
 Each message starts with the name of the person who wrote it. Answer the last one; don't start with your own name.
-The chat shows plain text only, in a narrow window: keep answers short and don't use Markdown.`;
+The window is narrow: keep answers short. You can use Markdown: bold, lists, code blocks, links and small tables with 2 to 4 short columns. No HTML and no images.`;
 
 bot.onMessage(async (msg) => {
   const history = await msg.history(30);

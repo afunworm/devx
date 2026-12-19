@@ -6,6 +6,7 @@ import { formatBytes, type Message } from "@devx/protocol";
 import type { Item } from "../items.js";
 import type { ChatModel } from "../model.js";
 import { detailLines, displayWidth, formatTime, linkify, outMarks, rowsFor, shortName, splitNames, userColor, VIEWABLE } from "../format.js";
+import { blocksOf, layout, type Block, type Span } from "../markdown.js";
 import { Link } from "./Link.js";
 import { Dim, Hint, useTheme } from "./theme.js";
 
@@ -44,7 +45,16 @@ function Details({ m }: { m: Message }) {
   );
 }
 
-export function itemRows(item: Item, width: number, nameW: number): number {
+type Bots = ReadonlySet<string>;
+const bodyWidth = (width: number, nameW: number) => width - TIME_W - nameW - 2;
+
+/** The rows of a message with formatting, as they're drawn. */
+function formattedRows(m: Message, blocks: Block[], width: number): Span[][] {
+  const out = outMarks(m);
+  return layout(blocks, width, out?.to ? { text: out.to, dim: true, italic: true } : undefined, m.editedAt ? { text: " (edited)", dim: true } : undefined);
+}
+
+export function itemRows(item: Item, width: number, nameW: number, bots: Bots = new Set()): number {
   switch (item.kind) {
     case "day":
     case "marker":
@@ -53,7 +63,12 @@ export function itemRows(item: Item, width: number, nameW: number): number {
       return rowsFor(item.n.text.replace(/[\u0001\u0002]/g, ""), width - 2);
     case "msg":
       if (item.m.kind === "system") return rowsFor(`· ${item.m.body}`, width - TIME_W - 1);
-      return [...aboveText(item.m), bodyText(item.m)].reduce((n, t) => n + rowsFor(t, width - TIME_W - nameW - 2), 0);
+      {
+        const w = bodyWidth(width, nameW);
+        const blocks = blocksOf(item.m, bots);
+        if (blocks) return formattedRows(item.m, blocks, w).length;
+        return [...aboveText(item.m), bodyText(item.m)].reduce((n, t) => n + rowsFor(t, w), 0);
+      }
   }
 }
 
@@ -68,11 +83,11 @@ export function nameWidth(items: Item[], bots: ReadonlySet<string> = new Set()):
 }
 
 /** Picks the items that fit, ending `scroll` items above the bottom. */
-export function windowItems(items: Item[], scroll: number, width: number, height: number, nameW: number): Item[] {
+export function windowItems(items: Item[], scroll: number, width: number, height: number, nameW: number, bots: Bots = new Set()): Item[] {
   const out: Item[] = [];
   let used = 0;
   for (let i = items.length - 1 - scroll; i >= 0; i--) {
-    const h = itemRows(items[i]!, width, nameW);
+    const h = itemRows(items[i]!, width, nameW, bots);
     if (used + h > height && out.length) break;
     used += h;
     out.unshift(items[i]!);
@@ -81,11 +96,60 @@ export function windowItems(items: Item[], scroll: number, width: number, height
 }
 
 /** How far the list can scroll up: the oldest items then fill the pane from its top. */
-export function topScroll(items: Item[], width: number, height: number, nameW: number): number {
+export function topScroll(items: Item[], width: number, height: number, nameW: number, bots: Bots = new Set()): number {
   let used = 0;
   let fit = 0;
-  while (fit < items.length && (used += itemRows(items[fit]!, width, nameW)) <= height) fit++;
+  while (fit < items.length && (used += itemRows(items[fit]!, width, nameW, bots)) <= height) fit++;
   return Math.max(0, items.length - Math.max(fit, 1));
+}
+
+/** Text in which @names of people stand out. */
+function Names({ text, me, users }: { text: string; me: string; users: ReadonlyMap<string, unknown> }) {
+  const theme = useTheme();
+  return (
+    <>
+      {splitNames(text, users).map((p, i) =>
+        p.who === me ? (
+          <Text key={i} color="black" backgroundColor={theme.highlight}>
+            {p.text}
+          </Text>
+        ) : (
+          <Text key={i} color={p.who ? theme.mention : undefined}>
+            {p.text}
+          </Text>
+        ),
+      )}
+    </>
+  );
+}
+
+/** A message with formatting: wrapped already, one row for each. */
+function Formatted({ rows, me, users }: { rows: Span[][]; me: string; users: ReadonlyMap<string, unknown> }) {
+  const theme = useTheme();
+  return (
+    <>
+      {rows.map((row, r) => (
+        <Text key={r} wrap="truncate" color={theme.text}>
+          {row.length ? null : " "}
+          {row.map((s, i) =>
+            s.url ? (
+              <Text key={i} bold={!!s.bold} italic={!!s.italic}>
+                <Link url={s.url}>{s.text}</Link>
+              </Text>
+            ) : s.dim ? (
+              <Dim key={i} italic={!!s.italic}>
+                {s.text}
+              </Dim>
+            ) : (
+              <Text key={i} bold={!!s.bold} italic={!!s.italic} color={s.code ? theme.accent : undefined}>
+                {s.code ? s.text : <Names text={s.text} me={me} users={users} />}
+              </Text>
+            ),
+          )}
+        </Text>
+      ))}
+    </>
+  );
 }
 
 function Body({ text, me, users, edited, plugin, links, out }: { out: ReturnType<typeof outMarks>; links?: string[]; text: string; me: string; users: ReadonlyMap<string, unknown>; edited: boolean; plugin?: string }) {
@@ -99,17 +163,7 @@ function Body({ text, me, users, edited, plugin, links, out }: { out: ReturnType
             {part.text}
           </Link>
         ) : (
-          splitNames(part.text, users).map((p, j) =>
-            p.who === me ? (
-              <Text key={`${i}.${j}`} color="black" backgroundColor={theme.highlight}>
-                {p.text}
-              </Text>
-            ) : (
-              <Text key={`${i}.${j}`} color={p.who ? theme.mention : undefined}>
-                {p.text}
-              </Text>
-            ),
-          )
+          <Names key={i} text={part.text} me={me} users={users} />
         ),
       )}
       {out?.state ? out.failed ? <Text color={theme.error}>{out.state}</Text> : <Dim>{out.state}</Dim> : null}
@@ -218,6 +272,7 @@ export function MessagePane({ model, items, width, height, linkBase, numbers, ma
                   </Box>
                 );
               const name = shortName(m.username);
+              const blocks = blocksOf(m, model.bots);
               const tag = model.bots.has(m.username) ? BOT_TAG : "";
               return (
                 <Box key={item.key} width={width}>
@@ -258,6 +313,8 @@ export function MessagePane({ model, items, width, height, linkBase, numbers, ma
                         </Dim>
                         {!m.file.expired && VIEWABLE.test(m.file.contentType) ? <Hint>{"  /view"}</Hint> : null}
                       </Text>
+                    ) : blocks ? (
+                      <Formatted rows={formattedRows(m, blocks, bodyWidth(width, nameW))} me={model.me} users={model.users} />
                     ) : (
                       <Body text={m.body} me={model.me} users={m.plugin || m.out || m.outside ? NOBODY : model.users} edited={!!m.editedAt && !m.out} out={outMarks(m)} plugin={m.plugin} links={m.plugin ? m.links : undefined} />
                     )}

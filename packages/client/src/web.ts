@@ -4,6 +4,7 @@ export { choices, type Choice, type ChoiceChannel } from "./choices.js";
 export type { ConnState } from "./connection.js";
 export * from "./format.js";
 export { gifName } from "./giphy.js";
+export { blocksOf, tableWidth, type Block, type Span } from "./markdown.js";
 export { people, write } from "./people.js";
 export { buildItems, type Item } from "./items.js";
 export { isHeading, pageBlocks } from "./page.js";

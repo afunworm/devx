@@ -302,8 +302,8 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
   lastItem.current = { id: model.current, key: last };
 
   const nameW = nameWidth(items, model.bots);
-  const maxScroll = topScroll(items, mainW, paneH, nameW);
-  const shown = windowItems(items, Math.min(scroll, maxScroll), mainW, paneH, nameW);
+  const maxScroll = topScroll(items, mainW, paneH, nameW, model.bots);
+  const shown = windowItems(items, Math.min(scroll, maxScroll), mainW, paneH, nameW, model.bots);
 
   // A search result that was just opened: into view, with what came after it below.
   const { hit } = model;
@@ -314,8 +314,8 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
     if (at < 0) return;
     let s = items.length - 1 - at;
     for (let more = Math.floor(paneH / 2); s > 0 && more > 0; s--) {
-      more -= itemRows(items[items.length - s]!, mainW, nameW);
-      if (more < 0 || !windowItems(items, s - 1, mainW, paneH, nameW).some((i) => i.key === key)) break;
+      more -= itemRows(items[items.length - s]!, mainW, nameW, model.bots);
+      if (more < 0 || !windowItems(items, s - 1, mainW, paneH, nameW, model.bots).some((i) => i.key === key)) break;
     }
     setScroll(s);
   }, [hit, hit?.ready]);
@@ -332,6 +332,14 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
     fn();
     setScroll(0);
   };
+
+  /** Tab and Alt+arrows: conversations, then the people you haven't written with. */
+  const move = (by: number) =>
+    switchTo(() => {
+      if (!showSidebar) return hub.cycle(by);
+      const person = hub.cycleAll(by, choosing);
+      setChoosing(person && { ...person, tab: true });
+    });
 
   useInput((ch, key) => {
     if (switcher) return;
@@ -352,6 +360,7 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
         const mine = persons.filter((x) => x.session === session);
         return setChoosing(choosing ? null : (mine.find((x) => x.p.dm?.id === model.current) ?? mine[0] ?? persons[0] ?? null));
       }
+      if (choosing!.tab && (key.tab || (key.meta && (key.upArrow || key.downArrow)))) return move(key.shift || key.upArrow ? -1 : 1);
       const at = Math.max(0, persons.findIndex((x) => x.session === choosing!.session && x.name === choosing!.name));
       const go = (to: number) => setChoosing(persons[Math.max(0, Math.min(persons.length - 1, to))] ?? null);
       if (key.return) {
@@ -372,9 +381,9 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
       if (!key.meta && (key.upArrow || key.downArrow)) return setPicked((sugAt + (key.upArrow ? -1 : 1) + sugN) % sugN);
       if (key.escape) return setCompleting(false);
     }
-    if (key.tab) return switchTo(() => hub.cycle(key.shift ? -1 : 1));
-    if (key.meta && key.upArrow) return switchTo(() => hub.cycle(-1));
-    if (key.meta && key.downArrow) return switchTo(() => hub.cycle(1));
+    if (key.tab) return move(key.shift ? -1 : 1);
+    if (key.meta && key.upArrow) return move(-1);
+    if (key.meta && key.downArrow) return move(1);
     if (key.meta && /^[1-9]$/.test(ch)) return switchTo(() => hub.goTo(Number(ch) - 1));
     if (page) return; // the rest is for the page itself
     if (key.pageUp) return scrollBy(step);
