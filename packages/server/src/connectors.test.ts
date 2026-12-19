@@ -6,6 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Connector, type ConnectorOptions, type Channel } from "devx/connector";
 import type { Message } from "@devx/protocol";
+import { Api, buildItems, ChatModel } from "devx/web";
 import { repoRoot } from "./config.js";
 import { parseDescribe } from "./connectors.js";
 import { call, connect, start } from "./testkit.js";
@@ -144,7 +145,7 @@ test("messages from outside: a thread for each conversation, once, and one line 
     assert.equal(line.threadId, first.thread);
     mary.send({ type: "thread", conversationId: s.support, name: "Invoice 1042" });
     const opened = (await mary.next("conversation")).conversation;
-    assert.deepEqual(opened.connector, { name: "helpdesk", linked: true, to: { reply: "Jane" } });
+    assert.deepEqual(opened.connector, { name: "helpdesk", linked: true, passing: true, to: { reply: "Jane" } });
 
     // She follows it now, so the channel stays quiet
     await s.jane("m2", "Hello?");
@@ -551,7 +552,7 @@ test("plain messages: checked in the description, off until an admin turns them 
 
   const s = await live();
   try {
-    assert.deepEqual(s.me.features, ["plain", "typing", "details"]);
+    assert.deepEqual(s.me.features, ["plain", "typing", "details", "opened"]);
     const info = async () => (await call(s.base, "GET", "/api/admin/connectors", undefined, s.admin)).body.connectors.find((c: any) => c.name === "helpdesk").channels[0].plain;
     assert.deepEqual(await info(), { command: "reply", on: false });
     // Off: nothing leaves, also if a client thinks it does
@@ -774,7 +775,7 @@ test("the library: a plain message runs its command, and typing goes both ways",
   });
   try {
     await c.start();
-    assert.deepEqual(c.features, ["plain", "typing", "details"]);
+    assert.deepEqual(c.features, ["plain", "typing", "details", "opened"]);
     await s.attach(s.support);
     await until("the channel", () => channel);
     await channel!.message({ ref: "m1", from: { name: "Jane" }, text: "Hello?", thread: { ref: "t1", title: "Jane", to: "Jane" } });
@@ -857,7 +858,8 @@ test("an email with files is one line in the channel, and all of it is in its th
     assert.equal((await file("m1%231", "a.pdf", "&of=m1")).status, 200);
     assert.equal((await file("m1%232", "b.pdf", "&of=m1")).status, 200);
     await s.jane("m1#3", "c.exe isn't here", { of: "m1" });
-    const lines = () => s.bodies(s.support).filter((b) => b.includes("↳"));
+    // Also those that a later one took the place of
+    const lines = () => s.store.db.prepare("SELECT body FROM messages WHERE conversation_id = ? AND thread_id IS NOT NULL ORDER BY id").pluck().all(s.support) as string[];
     assert.equal(lines().length, 1);
     assert.match(lines()[0]!, /…  📎 2$/);
     assert.ok(lines()[0]!.length < 180);
@@ -871,6 +873,7 @@ test("an email with files is one line in the channel, and all of it is in its th
     s.store.setArchived(thread, true);
     await file("m1%234", "late.pdf", "&of=m1");
     assert.equal(lines().length, 4);
+    assert.equal(s.bodies(s.support).length, 1);
   } finally {
     await s.stop();
   }
@@ -903,9 +906,158 @@ test("guides: the one for this channel's settings, filled in, without secrets or
   }
 });
 
+/** What a client shows of a conversation. */
+const screen = (m: any, id: number): string[] => buildItems(m, id).flatMap((i) => (i.kind === "msg" ? [i.m.body] : []));
+
+/** Someone's client, connected. */
+async function client(s: Awaited<ReturnType<typeof setup>>, token: string) {
+  const c = connect(s.base, token);
+  const m = new ChatModel({ api: new Api(s.base, token), send: (x: object) => (c.send(x), true), notify: () => {}, localFiles: false, clipboard: false });
+  m.handleServer(await c.next("hello"));
+  c.ws.on("message", (d) => m.handleServer(JSON.parse(String(d))));
+  return Object.assign(m, { ws: c.ws, notes: () => (m.notices.get(m.current!) ?? []).map((n) => n.text).join("\n") });
+}
+
+test("a channel's lines: where each conversation stands, for each person; archived ones are gone, also after a restart", async () => {
+  const s = await setup();
+  const clients: { ws: { close(): void } }[] = [];
+  const on = async (token: string) => {
+    const m = await client(s, token);
+    clients.push(m);
+    return m;
+  };
+  try {
+    await s.api("PUT", "", { ...DESCRIBE, opened: true });
+    await s.attach(s.support);
+    const post = async (n: string, text = "hi", ref = n) => (await s.jane(`${n} ${text}`, text, { thread: { ref, title: n } })).body.thread as number;
+    const [a, b] = [await post("a"), await post("b")];
+    const [mary, al] = [await on(s.marys), await on(s.admin)];
+    for (const m of [mary, al]) {
+      m.open(s.support);
+      await until("the lines", () => screen(m, s.support).some((x) => x.startsWith("●")));
+      assert.deepEqual(screen(m, s.support).slice(1), ["● a: hi", "● b: hi"]);
+    }
+    const last = (m: any, n = 2) => screen(m, s.support).slice(1).filter((x) => /: /.test(x)).slice(-n);
+
+    // Read: only for who read it, and the connector hears of it once
+    await mary.submit("/open 2");
+    await until("a to be open", () => mary.current === a);
+    await until("a to be read", () => last(mary)[0] === "↳ a: hi");
+    assert.equal(last(al)[0], "● a: hi");
+    const events = async (after = 0) => (await s.api("GET", `/events?after=${after}&wait=0`)).body.events.filter((e: any) => e.type !== "channels");
+    assert.deepEqual((await events()).map((e: any) => [e.type, e.thread.ref, e.user.username]), [["opened", "a", "mary"]]);
+
+    // She only looked: going on takes it out of her list, and she hears when they write again
+    assert.ok(mary.conversation(a));
+    mary.open(s.support);
+    assert.equal(mary.conversation(a), undefined);
+    await until("the server to know", () => !s.store.isMember(a, s.mary));
+    await post("a", "anyone?");
+    await until("a new line", () => last(mary)[1] === "● a: anyone?");
+    assert.deepEqual(last(mary), ["● b: hi", "● a: anyone?"]);
+
+    // Back and forth faster than the server answers
+    await mary.submit("/open");
+    await until("a again", () => mary.current === a);
+    mary.open(s.support);
+    await mary.submit("/open");
+    await until("a once more", () => mary.current === a && mary.conversation(a));
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(mary.current, a);
+
+    // Answered: everyone sees by whom, and it stays in her list
+    const reply = s.run(a, "reply", "Yes");
+    await until("the answer", () => /^↩ mary {2}a: |^↩ mary {1,2}a: /.test(last(al)[1]!));
+    assert.equal((await reply).status, 200);
+    const run = (await events()).find((e: any) => e.type === "run");
+    await s.api("POST", `/events/${run.id}`, { error: "no" });
+    await until("that it failed", () => !last(al)[1]!.startsWith("↩"));
+    await s.run(a, "reply", "Yes!");
+    const again = (await events()).filter((e: any) => e.type === "run").at(-1);
+    await s.api("POST", `/events/${again.id}`, {});
+    mary.open(s.support);
+    assert.ok(mary.conversation(a));
+    await until("both", () => last(mary)[1]!.startsWith("↩ mary") && last(al)[1]!.startsWith("↩ mary"));
+    await post("a", "thanks");
+    await until("unread again", () => last(al).some((x) => x.startsWith("● a")));
+
+    // Assigned
+    await s.api("POST", "/threads", { channel: s.support, ref: "b", assignee: "al" });
+    await until("who", () => last(mary).some((x) => /^● → al +b: hi$/.test(x)));
+    al.open(b);
+    al.open(s.support);
+    assert.ok(al.conversation(b), "it's al's, so it stays");
+
+    // Archived: gone for both, and for whoever loads the channel now; found by /search, though mary isn't in it anymore
+    await mary.submit("/open");
+    await until("the newest", () => mary.current === a);
+    await mary.submit("/archive");
+    await until("it to be gone", () => last(al, 9).length === 1 && last(mary, 9).length === 1);
+    assert.equal(mary.current, s.support);
+    assert.equal(s.bodies(s.support).length, 1);
+    assert.deepEqual(al.numbers("/open ")?.size, 1);
+    await s.store.removeMember(a, s.mary);
+    assert.equal(s.store.search(s.mary, "anyone")[0]!.conversation.name, "a");
+    assert.equal(s.store.search(s.store.createUser("eve").user.id, "anyone").length, 0);
+    // Written in again here: its line is back, for those who didn't have it anymore too
+    const late = await on(s.marys);
+    late.open(s.support);
+    await until("one line", () => last(late, 9).length === 1);
+    al.handleServer({ type: "conversation", conversation: s.store.getConversation(a, s.al) ?? (s.store.addMember(a, s.al), s.store.getConversation(a, s.al)!), open: true });
+    await al.submit("/team one more thing");
+    await until("its line", () => last(late, 9).length === 2 && last(mary, 9).length === 2);
+  } finally {
+    for (const c of clients) c.ws.close();
+    await s.stop();
+  }
+});
+
+test("/archive next: done with this one, and on to the next; the end is said in the channel", async () => {
+  const s = await setup();
+  await s.api("PUT", "", DESCRIBE);
+  await s.attach(s.support);
+  for (const n of ["one", "two", "three"]) await s.jane(n, "hi", { thread: { ref: n, title: n } });
+  const m = await client(s, s.marys);
+  try {
+    m.open(s.support);
+    await m.submit("/next");
+    for (const [at, next] of [["three", "two"], ["two", "one"]] as const) {
+      await until(at, () => m.conversation()?.name === at);
+      await m.submit("/archive next");
+      await until(next, () => m.conversation()?.name === next);
+    }
+    await m.submit("/threads archive next");
+    await until("the channel", () => m.current === s.support);
+    assert.match(m.notes(), /Archived. Nothing unread is left in #support/);
+    assert.deepEqual(s.store.listThreads(s.support, s.mary).map((t) => t.archived), [true, true, true]);
+    await until("no lines", () => screen(m, s.support).filter((x) => /: hi/.test(x)).length === 0);
+    await m.submit("/archive later");
+    assert.match(m.notes(), /Only threads/);
+  } finally {
+    m.ws.close();
+    await s.stop();
+  }
+});
+
+test("a setting's default is what a new channel starts with; channels that are there keep theirs", async () => {
+  const s = await setup();
+  try {
+    const d = (x: object) => ({ v: 1, about: "x", settings: [{ name: "mode", about: "how", choices: ["a", "b"], ...x }] });
+    await s.api("PUT", "", d({}));
+    await s.attach(s.support);
+    await s.api("PUT", "", d({ default: "b" }));
+    const hr = s.channel("hr");
+    await s.attach(hr);
+    assert.deepEqual((await s.api("GET", "")).body.channels.map((c: any) => c.settings), [{}, { mode: "b" }]);
+    assert.throws(() => parseDescribe(d({ default: "c" })), /one of its choices/);
+    assert.throws(() => parseDescribe(d({ default: "a", secret: true })), /left out for a secret/);
+  } finally {
+    await s.stop();
+  }
+});
+
 test("/next: through what's unread, with a real client; not what's archived, assigned to others or only sent", async () => {
   const s = await setup();
-  const { Api, ChatModel } = await import("devx/web");
   let c: ReturnType<typeof connect> | undefined;
   try {
     await s.api("PUT", "", DESCRIBE);
@@ -937,9 +1089,9 @@ test("/next: through what's unread, with a real client; not what's archived, ass
     assert.equal(name(), "first");
     assert.match((m.notices.get(m.current!) ?? []).map((n) => n.text).join(), /Nothing unread in #support, except 1 assigned to others/);
     await s.jane("m-again", "and?", { thread: { ref: "second" } });
-    await until("it's unread", () => m.convs.some((x) => x.name === "second" && x.unread > 0));
+    await until("it's unread", () => screen(m, s.support).includes("● second: and?"));
     await m.submit("/next");
-    assert.equal(name(), "second");
+    await until("the one that's unread again", () => name() === "second");
     m.open(s.store.getChannelByName("general")!);
     await m.submit("/next");
     assert.match((m.notices.get(m.current!) ?? []).map((n) => n.text).join(), /is for channels where/);

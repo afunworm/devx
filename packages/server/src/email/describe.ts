@@ -19,7 +19,7 @@ export const settings: Setting[] = [
   { name: "client-secret", about: "Entra: the secret's value, not its ID", required: true, secret: true, when: { provider: ["microsoft365"] } },
   { name: "sender-name", about: "the name people outside see", example: "Acme Support", when: { provider: IMAP } },
   { name: "signature", about: "below each email; {user} is who sent it, \\n a new line", example: "Regards, {user}\\nAcme Support" },
-  { name: "mark-read", about: "when an email counts as read in the mailbox", choices: ["never", "answered", "always"] },
+  { name: "mark-read", about: "when an email counts as read in the mailbox", choices: ["opened", "answered", "always", "never"], default: "opened" },
   { name: "days-back", about: "also bring in emails of the last days, up to 30", example: "3" },
   { name: "archive", about: "no: /archive leaves the emails in the inbox", choices: ["yes", "no"] },
 ];
@@ -39,4 +39,4 @@ export const commands = {
 } satisfies Record<string, Omit<Command, "run">>;
 
 export const about = "mailboxes: Gmail, Microsoft 365, IMAP";
-export const describe = { v: 1, about, settings, guides, commands: Object.entries(commands).map(([name, c]) => ({ name, ...c })) };
+export const describe = { v: 1, about, settings, guides, opened: true, commands: Object.entries(commands).map(([name, c]) => ({ name, ...c })) };

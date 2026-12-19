@@ -136,6 +136,20 @@ test("Microsoft 365: the last days, and what counts as read", async () => {
     await s.run(n, "reply", "Hello");
     await until("it to be read", () => s.outs(n)[0]?.state === "sent" && fresh.isRead);
     assert.equal(last.isRead, false); // another conversation
+    // Once someone reads it here; /markunread makes it unread here and there
+    await settings({ "mark-read": "opened" });
+    const maryThere = connect(s.base, s.marys);
+    await maryThere.next("hello");
+    const opened = g.add({ from: person("jane@x.com", "Jane"), conversationId: "opened", subject: "Opened", body: { content: "Hi" } });
+    await until("it to come in", () => s.threads(id).some((x) => x.name === "Opened"));
+    const isUnread = () => s.threads(id).find((x) => x.name === "Opened")!.unread;
+    assert.deepEqual([!!opened.isRead, isUnread()], [false, true]);
+    maryThere.send({ type: "thread", conversationId: id, name: "Opened" });
+    await until("it to be read there too", () => opened.isRead);
+    assert.equal(isUnread(), false);
+    assert.equal((await s.run(s.threads(id).find((x) => x.name === "Opened")!.id, "markunread")).status, 200);
+    assert.deepEqual([opened.isRead, isUnread()], [false, true]);
+    maryThere.ws.close();
     await settings({ "mark-read": "always" });
     const second = g.add({ from: person("jane@x.com", "Jane"), conversationId: "new", subject: "Re: New", body: { content: "Bye" } });
     await until("that one too", () => second.isRead);
@@ -297,6 +311,7 @@ test("Microsoft 365: in, out, files, trash, and what's wrong", async () => {
     const [t] = s.threads(id);
     assert.equal(t!.name, "Order");
     await until("the picture", () => s.bodies(t!.id).length === 2);
+    assert.equal(first.isRead, undefined);
     s.store.addMember(t!.id, s.mary); // only now: the channel has one line for it all, also while nobody is in the thread
     assert.deepEqual(s.bodies(id).filter((b) => b.includes("↳")).map((b) => b.replace(/^.*?↳/, "↳")), ["↳ Order: Where is it? [cid:shot]  📎 1"]);
     assert.match(s.bodies(t!.id).join("\n"), /^Jane ⇄: Where is it\?\n\[cid:shot\]\nJane ⇄: 📎 shot\.png/);
@@ -416,6 +431,7 @@ test("email comes with /dev/x: giving it a channel starts it, with only the sett
 
     const [support, sales] = [s.channel("support"), s.channel("sales")];
     const first = (await s.at(support, "PUT", { name: "email" })).body.channel;
+    assert.equal(first.settings.find((x: any) => x.name === "mark-read").value, "opened"); // what a new channel starts with
     assert.deepEqual(first.settings.filter((x: any) => x.required && !x.off).map((x: any) => x.name), ["provider", "address"]); // known at once
     assert.match((await s.at(support, "POST", { settings: { provider: "hotmail" } })).body.error, /gmail, microsoft365, imap/);
     const gmail = (await s.at(support, "POST", { settings: { provider: "gmail", address: "support@acme.com" } })).body.channel;

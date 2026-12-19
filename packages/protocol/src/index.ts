@@ -91,8 +91,12 @@ export const ConversationSchema = z.object({
       plain: z.object({ command: z.string(), ok: z.boolean() }).optional(),
       /** There too: it wants to know who's typing something for outside (`typingOut`). */
       typing: z.boolean().optional(),
+      /** There too: the server says where each conversation from outside stands (`lines`), and takes `close`. Not before 1.4. */
+      lines: z.boolean().optional(),
       /** This thread is a conversation with someone outside. Without it: a thread of our own. */
       linked: z.boolean().optional(),
+      /** I'm only in it because I looked at it: `close` takes it out of my list again. */
+      passing: z.boolean().optional(),
       /** Who gets what's sent, by command ("" for the others): {"reply": "Jane"}. */
       to: z.record(z.string(), z.string()).optional(),
       assignee: z.string().optional(),
@@ -116,6 +120,20 @@ export const FileInfoSchema = z.object({
   expired: z.boolean(),
 });
 export type FileInfo = z.infer<typeof FileInfoSchema>;
+
+/** Where a conversation from outside stands, for its line in the channel. Archived ones have none: their line is hidden. */
+export const LineSchema = z.object({
+  threadId: z.number().int(),
+  /** The message in the channel about it, the latest one. Earlier ones are hidden. */
+  messageId: z.number().int().optional(),
+  /** They wrote, I haven't opened it since, and nobody has answered. */
+  unread: z.boolean().optional(),
+  /** Who answered last, if nobody outside wrote after that. */
+  answered: z.string().optional(),
+  assignee: z.string().optional(),
+  pinned: z.boolean().optional(),
+});
+export type Line = z.infer<typeof LineSchema>;
 
 export const messageKinds = ["text", "system", "file"] as const;
 export type MessageKind = (typeof messageKinds)[number];
@@ -198,6 +216,8 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("archive"), conversationId: cid, ref }),
   z.object({ type: z.literal("invite"), conversationId: cid, usernames: z.array(z.string()).min(1).max(100), ref }),
   z.object({ type: z.literal("leave"), conversationId: cid, ref }),
+  /** I went on from this conversation from outside. If I only looked at it, it leaves my list. */
+  z.object({ type: z.literal("close"), conversationId: cid }),
   z.object({ type: z.literal("rename"), conversationId: cid, name: z.string(), ref }),
   z.object({ type: z.literal("topic"), conversationId: cid, topic: z.string().max(MAX_TOPIC), ref }),
   z.object({ type: z.literal("notify"), conversationId: cid, level: z.enum(notifyLevels), ref }),
@@ -286,6 +306,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("removed"), conversationId: cid }),
   /** Reply to `catchup`: messages after the given id. If `more`, reload the conversation instead. */
   z.object({ type: z.literal("history"), conversationId: cid, messages: z.array(MessageSchema), more: z.boolean() }),
+  /** Where the conversations in a connector's channel stand now. `all`: these are all of them. gone: archived. Clients from before 1.4 ignore it. */
+  z.object({ type: z.literal("lines"), conversationId: cid, lines: z.array(LineSchema), gone: z.array(z.number().int()).optional(), all: z.boolean().optional() }),
   z.object({ type: z.literal("presence"), username: z.string(), presence: z.enum(presenceStates), bot: z.boolean().optional() }),
   /** `outside`: someone outside, whose name then has the mark for that. */
   z.object({ type: z.literal("typing"), conversationId: cid, username: z.string(), outside: z.boolean().optional() }),
@@ -486,6 +508,8 @@ export interface ThreadInfo {
   joined: boolean;
   /** Someone outside wrote in it. Not from servers before 1.3. */
   incoming?: boolean;
+  /** Someone outside wrote, I haven't opened it since, and nobody has answered. Not from servers before 1.4. */
+  unread?: boolean;
   /** Only in a connector's channel. */
   assignee?: string;
   pinned?: boolean;
@@ -501,6 +525,8 @@ export interface ConnectorSetting {
   choices?: string[];
   /** It's only used while these others have one of these values: {"provider": ["gmail"]}. */
   when?: Record<string, string[]>;
+  /** What it starts with in a new channel. */
+  default?: string;
 }
 
 /** A connector as admins see it (/connectors). */
@@ -631,6 +657,8 @@ export interface HistoryResponse {
   messages: Message[];
   /** True if older messages exist before the first one returned. */
   more: boolean;
+  /** In a connector's channel: where all its open conversations stand. Not from servers before 1.4. */
+  lines?: Line[];
 }
 
 /** Someone's list of other servers (/servers sync), without logins. */

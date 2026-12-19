@@ -197,7 +197,7 @@ class Desk {
     if (all && !d.all) throw new Error(`There are more than ${MAX_RECIPIENTS} people in it. Answer it in the mailbox`);
     const { to, cc } = all && d.all!.to.length ? d.all! : { to: d.to, cc: [] };
     const sent = await this.send({ to, cc, subject: reSubject(d.subject), text: this.signed(text, user.username), key: d.key, ...(file ? { file: { name: file.name, content: await file.content() } } : {}) });
-    if (["answered", "always"].includes(this.channel.settings["mark-read"] ?? "")) await this.mark(thread!, true).catch((err: Error) => this.log(`${this.channel.name}: couldn't mark emails as read: ${err.message}`));
+    if (["opened", "answered", "always"].includes(this.channel.settings["mark-read"] ?? "")) await this.mark(thread!, true).catch((err: Error) => this.log(`${this.channel.name}: couldn't mark emails as read: ${err.message}`));
     const data = fit({ ...d, key: sent.key, refs: fitting([sent.ref, ...d.refs].slice(0, 20), 4_000) });
     return { ref: sent.ref, to: who([...to, ...cc]), thread: { ref: thread!.ref, data }, ...(sent.note ? { note: sent.note } : {}) };
   }
@@ -235,7 +235,7 @@ export function emailConnector(o: EmailOptions = {}): Connector {
   const marked = (read: boolean) => async ({ channel, thread }: Run) => {
     const n = await desk(channel).mark(thread!, read);
     if (!n) throw new Error("None of its emails are in the mailbox's inbox");
-    return read ? `Marked as read in the mailbox: ${count(n)}` : "Marked its latest email as unread in the mailbox";
+    return read ? `Marked as read in the mailbox: ${count(n)}` : { text: "Marked its latest email as unread, here and in the mailbox", thread: { ref: thread!.ref, unread: true as const } };
   };
   return new Connector({
     ...(o.token ? { token: o.token } : {}),
@@ -292,6 +292,9 @@ export function emailConnector(o: EmailOptions = {}): Connector {
         if (desks.get(channel.id) === d) desks.delete(channel.id);
         await d.stop();
       };
+    },
+    async opened({ channel, thread }) {
+      if (channel.settings["mark-read"] === "opened") await desk(channel).mark(thread, true);
     },
     async archived({ channel, thread, archived, user }) {
       if (!archived || channel.settings.archive === "no") return;

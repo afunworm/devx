@@ -329,25 +329,39 @@ copy, and what to do when something doesn't work. The page takes the whole windo
 works. In the web app every command has a copy button.
 
 `/connectors` shows what's still missing, and what's wrong. Every new email in the inbox comes in, read or
-not, but not the old ones, unless you set `days-back`. In the mailbox they stay unread, unless you set `mark-read`.
+not, but not the old ones, unless you set `days-back`.
 Above each email you see its subject, the sender with their address, when it came in, and who it went to.
+
+**The channel is the list of what's still to do.** Each conversation has one line, at the place of its latest news:
+
+| | |
+|---|---|
+| `●` | you haven't read it yet. Everyone has their own |
+| `↳` | you've read it, but nobody has done anything |
+| `↩ mary` | Mary answered. When they write back, it's `●` again |
+| `→ bryan` | it's assigned to Bryan |
+
+`/archive`, `/trash` and `/spam` take the line away, for everyone. Nothing is deleted: `/threads` lists it under "Archived", `/search` finds it, and
+it's back when they write again. An email that you only read also leaves your sidebar when you go on. It stays there if you wrote in it, or if it's
+assigned to you.
 
 | | |
 |---|---|
 | `/open` | the newest conversation |
-| `/next` | the next one you haven't read: pinned ones first, then the newest. Skips what's archived or assigned to someone else |
+| `/next` | the next one you haven't read: pinned ones first, then the newest. Skips what's answered, archived or assigned to someone else |
 | `/reply text`, `/replyall text` | answer the sender, or everyone. The line at the bottom shows the addresses |
 | `/upload`, then `/replyfile text` | answer with the file you uploaded last in this thread |
 | `/compose jane@acme.com Subject \| Text` | a new email, in the channel. More addresses with commas |
 | `/assign @mary`, `/pin`, `/unpin` | only in the chat |
-| `/markread`, `/markunread` | in the mailbox: its emails as read, or the latest one as unread |
+| `/markread`, `/markunread` | in the mailbox: its emails as read, or the latest one as unread, for you here too |
 | `/archive` | done with it: moves its emails out of the inbox, to the mailbox's archive, and archives the thread. A new email reopens it |
+| `/archive next` | the same, and opens the next one you haven't read |
 | `/trash`, `/spam` | move its emails there and archive the thread |
 
 Optional settings:
 
-- `mark-read`: `answered` marks a conversation as read in the mailbox once it's answered from the chat, `always` each email as soon as it's in the
-  channel. `never` is the default.
+- `mark-read`: when a conversation counts as read in the mailbox. `opened`: once somebody opens it here, which is what new channels start with.
+  `answered`: once it's answered from the chat. `always`: each email as soon as it's in the channel. `never`: that's also what it does if it isn't set.
 - `days-back=3`: also brings in the emails of the last 3 days, up to 30. You can set it at any time.
 - `signature`, like `Regards, {user}\nAcme`, and `sender-name` (not for Microsoft 365, which uses the mailbox's own).
 - `archive=no`: `/archive` is only about the thread, and leaves the emails in the inbox.

@@ -220,7 +220,7 @@ export function resolve(line: Line, admin: boolean): Line | { answer: string; er
   const tail = line.rest.slice(first.length).trim();
   // One thing or several, people type both. "/thread name", "/group name", "/user" and "/bot" meant something before.
   const plural = `${cmd}s`;
-  if (isThing(plural) && (cmd === "channel" || cmd === "server" || cmd === "plugin" || cmd === "setting" || cmd === "connector" || (first === "create" && tail) || (cmd === "group" && first === "set" && /^((bots|replies)\b|$)/i.test(tail)) || (cmd === "thread" && ((first === "open" && tail) || (first === "archive" && !tail))) || (cmd === "theme" && THINGS.themes!.actions.some((a) => a.name === first)))) cmd = plural;
+  if (isThing(plural) && (cmd === "channel" || cmd === "server" || cmd === "plugin" || cmd === "setting" || cmd === "connector" || (first === "create" && tail) || (cmd === "group" && first === "set" && /^((bots|replies)\b|$)/i.test(tail)) || (cmd === "thread" && ((first === "open" && tail) || (first === "archive" && /^(next)?$/i.test(tail)))) || (cmd === "theme" && THINGS.themes!.actions.some((a) => a.name === first)))) cmd = plural;
   if (!isThing(cmd)) return line;
 
   const to = ([c, word]: [string, string?], rest: string): Line => {
@@ -238,6 +238,6 @@ export function resolve(line: Line, admin: boolean): Line | { answer: string; er
   if (!action) return { answer: `/${cmd} can't “${first}”. It can:\n${usage(cmd, admin)}`, error: true };
   if (action.admin && !admin) return { answer: `Only admins can do that. You can use:\n${usage(cmd, admin)}`, error: true };
   if (action.example && !tail && !action.optional) return { answer: `Usage: /${cmd} ${action.name} ${action.example}`, error: true };
-  if (!action.example && tail) return { answer: `/${cmd} ${action.name} is about the one that's open. Open it first: /${cmd} open ${tail}`, error: true };
+  if (!action.example && tail && !(action.name === "archive" && tail.toLowerCase() === "next")) return { answer: `/${cmd} ${action.name} is about the one that's open. Open it first: /${cmd} open ${tail}`, error: true };
   return to(action.runs, tail);
 }

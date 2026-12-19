@@ -31,6 +31,8 @@ import {
   serverSettings,
   type ServerSetting,
   type ServerMessage, repliesText,
+  type Line,
+  type ThreadInfo,
 } from "@devx/protocol";
 import type { Api, ApiError } from "./api.js";
 import { withoutMarks } from "./markdown.js";
@@ -616,11 +618,69 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     return (k?.commands ?? []).filter((c) => c.where !== "thread" || k!.thread);
   }
 
+  /** Where the conversations in connectors' channels stand, by channel and thread. Not there: it isn't known (an older server). */
+  private readonly lines = new Map<number, Map<number, Line>>();
+  /** What came while the channel was loading. */
+  private lineNews = new Map<number, Extract<ServerMessage, { type: "lines" }>[]>();
+  private readonly lineCache = new WeakMap<Message, { body: string; m: Message }>();
+
+  /** A message as it's shown. A channel's line about a conversation from outside says where that stands; null: it's archived, or has a later line. */
+  shown(m: Message): Message | null {
+    const lines = m.threadId && m.kind !== "system" ? this.lines.get(m.conversationId) : undefined;
+    if (!lines) return m;
+    const l = lines.get(m.threadId!);
+    if (!l || m.id < (l.messageId ?? 0)) return null;
+    const marks = [l.unread ? "●" : "", l.answered ? `↩ ${l.answered} ` : "", l.assignee && l.assignee !== l.answered ? `→ ${l.assignee} ` : ""].filter(Boolean).join(" ");
+    if (!marks) return m;
+    const body = m.body.replace(/^↳/, () => marks);
+    const before = this.lineCache.get(m);
+    if (before?.body === body) return before.m;
+    const now = { ...m, body };
+    this.lineCache.set(m, { body, m: now });
+    return now;
+  }
+
+  private onLines(msg: Extract<ServerMessage, { type: "lines" }>): void {
+    const id = msg.conversationId;
+    if (this.loading.has(id)) this.lineNews.set(id, [...(this.lineNews.get(id) ?? []), msg]);
+    const lines = msg.all ? new Map<number, Line>() : this.lines.get(id);
+    if (!lines) return;
+    for (const l of msg.lines) lines.set(l.threadId, l);
+    for (const t of msg.gone ?? []) lines.delete(t);
+    this.lines.set(id, lines);
+    // Open again, and its line was left out when this channel was loaded.
+    const list = this.messages.get(id) ?? [];
+    if (this.loaded.has(id) && msg.lines.some((l) => l.messageId && l.messageId >= (list[0]?.id ?? 0) && !list.some((m) => m.id === l.messageId))) {
+      this.loaded.delete(id);
+      if (this.current === id) void this.load(id);
+    }
+    this.changed();
+  }
+
+  /** Opens the next conversation from outside that needs someone. False: there's none. */
+  private async openNext(home: Conversation, still: () => boolean): Promise<boolean> {
+    const { threads } = await this.deps.api.threads(home.id);
+    if (!still()) return true;
+    // Servers before 1.4 don't say what's unread: not followed means that nobody opened it here for me yet.
+    const isUnread = (t: ThreadInfo) => t.unread ?? (this.conversation(t.id) ? this.conversation(t.id)!.unread > 0 : t.incoming !== false && !t.joined);
+    // The list has pinned ones first, then the newest.
+    const unread = threads.filter((t) => !t.archived && t.id !== this.current && t.messages > 0 && isUnread(t));
+    const next = unread.find((t) => !t.assignee || t.assignee === this.me);
+    if (!next) {
+      const others = unread.length ? `, except ${unread.length} assigned to others: /threads` : "";
+      this.say(`Nothing unread in ${this.label(home)}${others}.`);
+      return false;
+    }
+    if (this.conversation(next.id)) this.open(next.id);
+    else this.sendOrSay({ type: "thread", conversationId: home.id, name: next.name });
+    return true;
+  }
+
   /** For suggestions (`here`: only what works in this conversation) and /help. */
   private connectorRows(here: boolean): [string, string][] {
     const k = this.connector;
     if (!k) return [];
-    return [...(k.thread ? [] : [["/open 2", "open what came in from outside"] as [string, string]]), ["/next", "open the next unread one"] as [string, string], ...(k.thread || !here ? [["/team text", "only for the people here"] as [string, string]] : []), ...(here ? this.hereCommands() : k.commands).map((c): [string, string] => [`/${c.name}${c.example ? ` ${c.example}` : ""}`, c.hint]), ...(k.thread || !here ? [["/archive", "done, until they write again"] as [string, string]] : [])];
+    return [...(k.thread ? [] : [["/open 2", "open what came in from outside"] as [string, string]]), ["/next", "open the next unread one"] as [string, string], ...(k.thread || !here ? [["/team text", "only for the people here"] as [string, string]] : []), ...(here ? this.hereCommands() : k.commands).map((c): [string, string] => [`/${c.name}${c.example ? ` ${c.example}` : ""}`, c.hint]), ...(k.thread || !here ? [["/archive", "done, until they write again"] as [string, string], ["/archive next", "and open the next unread one"] as [string, string]] : [])];
   }
 
   private connectorHelp(): (string | [string, string])[] {
@@ -923,9 +983,9 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
 
   /** The messages that /edit, /delete, /open and /view can pick, newest first. `who`: only theirs. */
   private pickable(what: Numbered, who?: string): Message[] {
-    if (what === "open") return (this.messages.get(this.openHome()?.id ?? -1) ?? []).filter((m) => m.threadId).reverse();
+    if (what === "open") return (this.messages.get(this.openHome()?.id ?? -1) ?? []).filter((m) => m.threadId && this.shown(m)).reverse();
     const list = this.messages.get(this.current ?? -1) ?? [];
-    return list.filter((m) => (what === "view" ? m.file && !m.file.expired && VIEWABLE.test(m.file.contentType) : what === "edit" ? m.kind === "text" && !m.plugin && !m.out && m.username === this.me : m.kind !== "system" && (!who || m.username === who))).reverse();
+    return list.filter((m) => (what === "view" ? m.file && !m.file.expired && VIEWABLE.test(m.file.contentType) : what === "edit" ? m.kind === "text" && !m.plugin && !m.out && m.username === this.me : m.kind !== "system" && (!who || m.username === who) && this.shown(m))).reverse();
   }
 
   /** Where the conversations from outside are listed: the open channel, or the one this thread is in. */
@@ -1086,6 +1146,8 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
         else this.changed();
         return;
       }
+      case "lines":
+        return this.onLines(msg);
       case "theme": // changed in another of my sessions
         if (this.themeNamed(msg.theme)) this.theme = msg.theme;
         return this.changed();
@@ -1096,7 +1158,8 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
         this.convs = this.convs.filter((c) => c.id !== msg.conversationId);
         this.messages.delete(msg.conversationId);
         this.loaded.delete(msg.conversationId);
-        this.dropHits((m) => m.conversationId === msg.conversationId);
+        // What came from outside can still be found and opened by everyone in its channel.
+        if (!this.closed.delete(msg.conversationId)) this.dropHits((m) => m.conversationId === msg.conversationId);
         if (this.current === msg.conversationId) this.openDefault();
         else this.changed();
         return;
@@ -1230,8 +1293,11 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     if (m.editedAt && !this.messages.get(m.conversationId)?.some((x) => x.id === m.id)) return;
     const c = this.conversation(m.conversationId);
     const isNew = this.upsert(m) || (!this.loaded.has(m.conversationId) && m.id > (c?.lastMessageId ?? 0)); // not one that changed
+    const lines = m.threadId ? this.lines.get(m.conversationId) : undefined;
+    if (lines && (lines.get(m.threadId!)?.messageId ?? 0) < m.id) lines.set(m.threadId!, { unread: true, ...lines.get(m.threadId!), threadId: m.threadId!, messageId: m.id }); // the server says more right after it
     if (!c || !isNew) return this.changed();
     const mine = m.username === this.me;
+    if (mine && c.connector?.passing) delete c.connector.passing;
     const isCurrent = m.conversationId === this.current && this.watched;
     c.lastMessageId = Math.max(c.lastMessageId ?? 0, m.id);
     const typing = this.typing.get(m.conversationId);
@@ -1274,6 +1340,19 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
       .flatMap((c) => [c, ...threads.filter((t) => t.parentId === c.id)]);
   }
 
+  /** Conversations from outside that I only looked at, until the server has taken me out of them. */
+  private readonly closed = new Set<number>();
+
+  /** I went on from this one. If I only looked at it, it leaves my list. */
+  private passOn(id: number | null): void {
+    const c = this.conversation(id);
+    if (!c?.connector?.passing || !this.deps.send({ type: "close", conversationId: c.id })) return;
+    this.closed.add(c.id);
+    this.convs = this.convs.filter((x) => x !== c);
+    this.loaded.delete(c.id);
+    this.messages.delete(c.id);
+  }
+
   private dropArchived() {
     this.convs = this.convs.filter((c) => !c.archived || c.id === this.current);
   }
@@ -1301,7 +1380,9 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
       if (c.unread > 0) this.markers.set(id, c.lastReadMessageId);
       else this.markers.delete(id);
     }
+    const before = this.current;
     this.current = id;
+    if (before !== id) this.passOn(before);
     this.dropArchived();
     if (this.loaded.has(id)) this.markRead(id);
     else void this.load(id);
@@ -1329,26 +1410,31 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     if (!c) return;
     const list = this.messages.get(id) ?? [];
     const last = Math.max(list.length ? list[list.length - 1]!.id : 0, c.lastMessageId ?? 0);
-    if (last > c.lastReadMessageId || c.unread) this.deps.send({ type: "read", conversationId: id, messageId: last });
+    if (last > c.lastReadMessageId || c.unread || this.lines.get(c.parentId ?? -1)?.get(id)?.unread) this.deps.send({ type: "read", conversationId: id, messageId: last });
     c.lastReadMessageId = Math.max(c.lastReadMessageId, last);
     c.unread = 0;
     this.mentioned.delete(id);
   }
 
   private load(id: number): Promise<void> {
-    const now = this.loading.get(id) ?? this.loadNow(id).finally(() => (this.loading.delete(id), this.arrived.delete(id)));
+    const now = this.loading.get(id) ?? this.loadNow(id).finally(() => (this.loading.delete(id), this.arrived.delete(id), this.lineNews.delete(id)));
     this.loading.set(id, now);
     return now;
   }
 
   private async loadNow(id: number) {
     try {
-      const { messages: all, more } = await this.deps.api.history(id, { limit: PAGE });
+      const { messages: all, more, lines } = await this.deps.api.history(id, { limit: PAGE });
+      if (lines) this.lines.set(id, new Map(lines.map((l) => [l.threadId, l])));
       const messages = all.filter(this.notCleared); // it may have been cleared meanwhile
       this.loaded.add(id);
       this.messages.set(id, messages);
       for (const m of this.arrived.get(id) ?? []) if (this.notCleared(m) && (!m.editedAt || messages.some((x) => x.id === m.id))) this.upsert(m);
       this.hasMore.set(id, more);
+      for (const l of this.lineNews.get(id) ?? []) {
+        for (const x of l.lines) this.lines.get(id)?.set(x.threadId, x);
+        for (const t of l.gone ?? []) this.lines.get(id)?.delete(t);
+      }
       if (this.current === id) this.markRead(id);
       this.changed();
     } catch (err) {
@@ -1988,14 +2074,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
           const home = this.openHome();
           if (!home || !this.connector) return this.say("/next is for channels where email or another chat comes in", "error");
           if (rest) return this.say("Usage: /next. A certain one: /open 2", "error");
-          const { threads } = await this.deps.api.threads(home.id);
-          if (!still()) return;
-          // The list has pinned ones first, then the newest. Not followed: nobody opened it here for me yet.
-          const unread = threads.filter((t) => !t.archived && t.id !== this.current && t.messages > 0 && (this.conversation(t.id) ? this.conversation(t.id)!.unread > 0 : t.incoming !== false && !t.joined));
-          const next = unread.find((t) => !t.assignee || t.assignee === this.me);
-          if (!next) return this.say(`Nothing unread in ${this.label(home)}${unread.length ? `, except ${unread.length} assigned to others: /threads` : ""}.`);
-          if (this.conversation(next.id)) return this.open(next.id);
-          return this.sendOrSay({ type: "thread", conversationId: home.id, name: next.name });
+          return void (await this.openNext(home, still));
         }
         case "openthread": {
           const conv = needConv();
@@ -2030,8 +2109,15 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
           const conv = needConv();
           if (!conv.parentId) return this.say("Only threads can be archived. Open one first, see /threads", "error");
           if (conv.archived) return this.say("It's archived already. Write something to reopen it.");
-          this.archiving = conv.id;
-          return this.sendOrSay({ type: "archive", conversationId: conv.id });
+          const home = this.parent(conv);
+          const next = rest.toLowerCase() === "next";
+          if (rest && !next) return this.say("Usage: /archive, or /archive next", "error");
+          if (next && (!home || !conv.connector?.linked)) return this.say("/archive next is for conversations from outside, like emails. Only /archive works here.", "error");
+          if (!next) this.archiving = conv.id;
+          this.sendOrSay({ type: "archive", conversationId: conv.id });
+          if (!next || (await this.openNext(home!, still)) || this.current !== conv.id) return;
+          this.open(home!.id);
+          return this.say(`Archived. Nothing unread is left in ${this.label(home!)}.`);
         }
         case "new":
         case "group": {

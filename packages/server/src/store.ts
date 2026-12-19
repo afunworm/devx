@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { type SavedServer, type BotMode, mentions, type BotInfo, type ChannelInfo, type ConnectorCommand, type Conversation, type Device, type FileInfo, type Message, type MessageKind, type NotifyLevel, type SavedTheme, type SearchHit, type SshKey, type Theme, type ThreadInfo, type User, schemeOf } from "@devx/protocol";
+import { type Line, type SavedServer, type BotMode, mentions, type BotInfo, type ChannelInfo, type ConnectorCommand, type Conversation, type Device, type FileInfo, type Message, type MessageKind, type NotifyLevel, type SavedTheme, type SearchHit, type SshKey, type Theme, type ThreadInfo, type User, schemeOf } from "@devx/protocol";
 import { newBotToken, newInviteCode, newToken, normalizeInvite, sha256 } from "./auth.js";
 import type { Manifest } from "./installed.js";
 import type { PluginAccess } from "@devx/protocol";
@@ -282,6 +282,21 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (conversation_id, user_id)
   ) WITHOUT ROWID;
   `,
+  // v19: where conversations from outside stand. connector_seen: up to which of their messages each person has read, kept when they
+  // leave the thread. passing: they're only in the thread because they looked at it, so going on takes them out again.
+  `
+  CREATE TABLE connector_seen (
+    conversation_id INTEGER NOT NULL REFERENCES connector_threads(conversation_id) ON DELETE CASCADE,
+    user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    message_id      INTEGER NOT NULL,
+    PRIMARY KEY (conversation_id, user_id)
+  ) WITHOUT ROWID;
+  INSERT INTO connector_seen (conversation_id, user_id, message_id)
+    SELECT m.conversation_id, m.user_id, m.last_read_message_id FROM members m JOIN connector_threads t ON t.conversation_id = m.conversation_id JOIN users u ON u.id = m.user_id WHERE u.is_bot = 0;
+  ALTER TABLE members ADD COLUMN passing INTEGER NOT NULL DEFAULT 0;
+  UPDATE members SET passing = 1 WHERE EXISTS (SELECT 1 FROM connector_threads t WHERE t.conversation_id = members.conversation_id AND t.assignee_id IS NOT members.user_id)
+    AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.conversation_id = members.conversation_id AND x.user_id = members.user_id);
+  `,
 ];
 
 /** A database with a higher one is from a newer server. */
@@ -413,6 +428,7 @@ interface ConversationRow {
   connector_ref: string | null;
   connector_typing: number | null;
   plain: string | null;
+  passing: number;
   plain_ok: number;
   recipients: string | null;
   assignee: string | null;
@@ -476,6 +492,14 @@ const BOT_SEES = `EXISTS (
     AND EXISTS (SELECT 1 FROM users a WHERE a.id = m.user_id AND a.is_bot = 0)
     AND (bc.type = 'dm' OR bc.parent_id IS NOT NULL OR m.id > bm.reads_all_from OR (m.plugin IS NULL AND mentions(m.body, b.username))))))`;
 
+/** Messages `i` that someone outside wrote to us. */
+const INCOMING = "i.kind <> 'system' AND i.outside IS NOT NULL AND json_extract(i.outside, '$.how') IS NULL";
+
+/** A channel's line about a conversation from outside that's archived, or that has a later line. */
+const hiddenLine = (m: string) => `(${m}.thread_id IS NOT NULL AND ${m}.kind <> 'system' AND EXISTS (
+  SELECT 1 FROM connector_threads lt JOIN conversations lc ON lc.id = lt.conversation_id WHERE lt.conversation_id = ${m}.thread_id AND lt.channel_id = ${m}.conversation_id
+    AND (lc.archived_at IS NOT NULL OR EXISTS (SELECT 1 FROM messages l2 WHERE l2.thread_id = ${m}.thread_id AND l2.conversation_id = ${m}.conversation_id AND l2.id > ${m}.id AND l2.kind <> 'system'))))`;
+
 function toMessage(r: MessageRow): Message {
   const file: FileInfo | null = r.file_id
     ? { id: r.file_id, name: r.file_name!, size: r.file_size!, contentType: r.file_type!, url: fileUrl(r.file_id, r.file_name!), expired: r.file_expired === 1 }
@@ -519,8 +543,8 @@ function toConversation(r: ConversationRow): Conversation {
       ? {
           connector: {
             name: r.connector,
-            ...(r.parent_id ? {} : { commands: r.connector_commands ? (JSON.parse(r.connector_commands) as ConnectorCommand[]) : [], ...(r.plain ? { plain: { command: r.plain, ok: r.plain_ok === 1 } } : {}), ...(r.connector_typing ? { typing: true } : {}) }),
-            ...(r.connector_ref !== null ? { linked: true } : {}),
+            ...(r.parent_id ? {} : { commands: r.connector_commands ? (JSON.parse(r.connector_commands) as ConnectorCommand[]) : [], ...(r.plain ? { plain: { command: r.plain, ok: r.plain_ok === 1 } } : {}), ...(r.connector_typing ? { typing: true } : {}), lines: true }),
+            ...(r.connector_ref !== null ? { linked: true, ...(r.passing ? { passing: true } : {}) } : {}),
             ...(r.recipients ? { to: JSON.parse(r.recipients) as Record<string, string> } : {}),
             ...(r.assignee ? { assignee: r.assignee } : {}),
             ...(r.pinned ? { pinned: true } : {}),
@@ -1165,15 +1189,78 @@ export class Store {
          WHERE c.parent_id = ? GROUP BY c.id ORDER BY archived, COALESCE(ct.pinned, 0) DESC, COALESCE(lastMessageAt, c.created_at) DESC`,
       )
       .all(userId, parentId) as (Omit<ThreadInfo, "archived" | "joined" | "members" | "pinned" | "assignee" | "incoming"> & { incoming: number; archived: number; joined: number; members: string; pinned: number | null; assignee: string | null })[];
+    const unread = new Set(this.lines(parentId, userId).filter((l) => l.unread).map((l) => l.threadId));
     return rows.map(({ pinned, assignee, incoming, ...r }) => ({
       ...r,
       archived: r.archived === 1,
       joined: r.joined === 1,
       members: (JSON.parse(r.members) as string[]).sort(),
       incoming: incoming === 1,
+      unread: unread.has(r.id),
       ...(pinned ? { pinned: true } : {}),
       ...(assignee ? { assignee } : {}),
     }));
+  }
+
+  /** Where the open conversations from outside in this channel stand for someone, or only this one. */
+  lines(channelId: number, userId: number, threadId?: number): Line[] {
+    const rows = this.db
+      .prepare(
+        `SELECT t.conversation_id AS threadId, t.pinned, u.username AS assignee, s.message_id AS seen, o.id AS outId, o.outside, ou.username AS outBy,
+                (SELECT MAX(l.id) FROM messages l WHERE l.thread_id = t.conversation_id AND l.conversation_id = t.channel_id AND l.kind <> 'system') AS messageId,
+                (SELECT MAX(i.id) FROM messages i WHERE i.conversation_id = t.conversation_id AND ${INCOMING}) AS inId
+         FROM connector_threads t JOIN conversations c ON c.id = t.conversation_id LEFT JOIN users u ON u.id = t.assignee_id
+         LEFT JOIN connector_seen s ON s.conversation_id = t.conversation_id AND s.user_id = ?
+         LEFT JOIN messages o ON o.id = (SELECT MAX(x.id) FROM messages x WHERE x.conversation_id = t.conversation_id AND x.kind <> 'system' AND (json_extract(x.outside, '$.how') = 'out' OR json_extract(x.out, '$.state') <> 'failed'))
+         LEFT JOIN users ou ON ou.id = o.user_id
+         WHERE t.channel_id = ? AND c.archived_at IS NULL ${threadId === undefined ? "" : "AND t.conversation_id = ?"}`,
+      )
+      .all(userId, channelId, ...(threadId === undefined ? [] : [threadId])) as { threadId: number; pinned: number; assignee: string | null; seen: number | null; outId: number | null; outside: string | null; outBy: string | null; messageId: number | null; inId: number | null }[];
+    return rows.map((r) => {
+      const answered = (r.outId ?? 0) > (r.inId ?? 0) ? (r.outside ? (JSON.parse(r.outside) as { name: string }).name : (r.outBy ?? "(deleted)")) : null;
+      return {
+        threadId: r.threadId,
+        ...(r.messageId ? { messageId: r.messageId } : {}),
+        ...(!answered && r.inId !== null && r.inId > (r.seen ?? 0) ? { unread: true } : {}),
+        ...(answered ? { answered } : {}),
+        ...(r.assignee ? { assignee: r.assignee } : {}),
+        ...(r.pinned ? { pinned: true } : {}),
+      };
+    });
+  }
+
+  private outsideThread(id: number): Pick<Conversation, "id" | "type" | "name" | "members" | "parentId"> {
+    const r = this.db.prepare("SELECT name, parent_id FROM conversations WHERE id = ?").get(id) as { name: string; parent_id: number };
+    return { id, type: "group", name: r.name, members: this.memberIds(id).map((u) => this.getUserById(u)!.username), parentId: r.parent_id };
+  }
+
+  /** Is it a conversation from outside? */
+  isOutsideThread(conversationId: number): boolean {
+    return !!this.db.prepare("SELECT 1 FROM connector_threads WHERE conversation_id = ?").get(conversationId);
+  }
+
+  /** They've read what's in it up to now. True: there was something of theirs outside that they hadn't. */
+  seeThread(conversationId: number, userId: number): boolean {
+    const last = this.db.prepare(`SELECT MAX(i.id) FROM messages i WHERE i.conversation_id = ? AND ${INCOMING}`).pluck().get(conversationId) as number | null;
+    if (last === null) return false;
+    return this.db.prepare("INSERT INTO connector_seen (conversation_id, user_id, message_id) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET message_id = excluded.message_id WHERE message_id < excluded.message_id").run(conversationId, userId, last).changes > 0;
+  }
+  unseeThread(conversationId: number, userId: number): void {
+    this.db.prepare("DELETE FROM connector_seen WHERE conversation_id = ? AND user_id = ?").run(conversationId, userId);
+  }
+  /** Someone who read it isn't in it, so nothing new in it would reach them. */
+  readerLeft(conversationId: number, channelId: number): boolean {
+    const sql = `SELECT 1 FROM connector_seen s JOIN members c ON c.conversation_id = ? AND c.user_id = s.user_id
+      WHERE s.conversation_id = ? AND NOT EXISTS (SELECT 1 FROM members m WHERE m.conversation_id = s.conversation_id AND m.user_id = s.user_id)`;
+    return !!this.db.prepare(sql).get(channelId, conversationId);
+  }
+
+  /** Whether they're only in it because they looked at it. */
+  isPassing(conversationId: number, userId: number): boolean {
+    return this.db.prepare("SELECT passing FROM members WHERE conversation_id = ? AND user_id = ?").pluck().get(conversationId, userId) === 1;
+  }
+  setPassing(conversationId: number, userId: number, passing: boolean): void {
+    this.db.prepare("UPDATE members SET passing = ? WHERE conversation_id = ? AND user_id = ?").run(passing ? 1 : 0, conversationId, userId);
   }
 
   /** The threads of a channel or group that this user follows, archived ones included. */
@@ -1245,13 +1332,13 @@ export class Store {
       SELECT c.id, c.type, c.name, c.topic, c.parent_id, c.archived_at, c.bot_mode, c.cleared_to, m.last_read_message_id,
         EXISTS (SELECT 1 FROM members b WHERE b.conversation_id = c.id AND b.reads_all_from IS NOT NULL) AS bots_read, m.notify,
         (SELECT COUNT(*) FROM messages x WHERE x.conversation_id = c.id AND x.id > m.last_read_message_id
-           AND x.kind <> 'system' AND (x.user_id IS NULL OR x.user_id <> m.user_id)) AS unread,
+           AND x.kind <> 'system' AND (x.user_id IS NULL OR x.user_id <> m.user_id) AND NOT ${hiddenLine("x")}) AS unread,
         (SELECT MAX(id) FROM messages x WHERE x.conversation_id = c.id) AS last_message_id,
         (SELECT json_group_array(u.username) FROM members mm JOIN users u ON u.id = mm.user_id
            WHERE mm.conversation_id = c.id) AS members,
         cu.username AS connector, json_extract(cn.describe, '$.commands') AS connector_commands, json_extract(cn.describe, '$.typing') AS connector_typing,
         cc.plain, EXISTS (SELECT 1 FROM connector_plain_ok k WHERE k.conversation_id = cc.conversation_id AND k.user_id = m.user_id) AS plain_ok,
-        ct.ref AS connector_ref, ct.recipients, ct.pinned, au.username AS assignee
+        m.passing, ct.ref AS connector_ref, ct.recipients, ct.pinned, au.username AS assignee
       FROM conversations c JOIN members m ON m.conversation_id = c.id AND m.user_id = ?
       LEFT JOIN connector_channels cc ON cc.conversation_id = COALESCE(c.parent_id, c.id)
       LEFT JOIN connectors cn ON cn.user_id = cc.connector_id LEFT JOIN users cu ON cu.id = cc.connector_id
@@ -1289,7 +1376,10 @@ export class Store {
       .prepare("INSERT INTO messages (conversation_id, user_id, body, created_at, kind, plugin, links, links_from, outside, out, thread_id, team) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(conversationId, userId, body, now(), kind, plugin, links?.urls.length ? JSON.stringify(links.urls) : null, links?.urls.length ? links.from : null, extra.outside ? JSON.stringify(extra.outside) : null, extra.out ? JSON.stringify(extra.out) : null, extra.threadId ?? null, extra.team ? 1 : null);
     const id = Number(info.lastInsertRowid);
-    if (userId !== null && kind !== "system") this.markRead(conversationId, userId, id); // your own message is read
+    if (userId !== null && kind !== "system") {
+      this.markRead(conversationId, userId, id); // your own message is read
+      this.setPassing(conversationId, userId, false); // and you're part of it now
+    }
     return this.getMessage(id)!;
   }
 
@@ -1350,7 +1440,7 @@ export class Store {
   history(conversationId: number, opts: { before?: number; limit?: number; bot?: number } = {}): { messages: Message[]; more: boolean } {
     const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
     const rows = this.db
-      .prepare(`${MESSAGE_SELECT} WHERE m.conversation_id = ? AND m.id < ? ${opts.bot ? `AND ${BOT_SEES}` : ""} ORDER BY m.id DESC LIMIT ?`)
+      .prepare(`${MESSAGE_SELECT} WHERE m.conversation_id = ? AND m.id < ? AND NOT ${hiddenLine("m")} ${opts.bot ? `AND ${BOT_SEES}` : ""} ORDER BY m.id DESC LIMIT ?`)
       .all(conversationId, opts.before ?? Number.MAX_SAFE_INTEGER, ...(opts.bot ? [opts.bot] : []), limit + 1) as MessageRow[];
     return { more: rows.length > limit, messages: rows.slice(0, limit).reverse().map(toMessage) };
   }
@@ -1372,17 +1462,19 @@ export class Store {
       .prepare(
         `SELECT m.id, snippet(messages_fts, 0, char(1), char(2), '…', 16) AS snippet
          FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
-         JOIN members mb ON mb.conversation_id = m.conversation_id AND mb.user_id = ?
-         WHERE messages_fts MATCH ? AND m.kind <> 'system' ${opts.conversationId ? "AND m.conversation_id = ?" : ""} ${bot ? `AND ${BOT_SEES}` : ""}
+         WHERE (EXISTS (SELECT 1 FROM members mb WHERE mb.conversation_id = m.conversation_id AND mb.user_id = ?)
+             OR EXISTS (SELECT 1 FROM connector_threads t JOIN members mb ON mb.conversation_id = t.channel_id AND mb.user_id = ? WHERE t.conversation_id = m.conversation_id))
+           AND messages_fts MATCH ? AND m.kind <> 'system' AND NOT ${hiddenLine("m")} ${opts.conversationId ? "AND m.conversation_id = ?" : ""} ${bot ? `AND ${BOT_SEES}` : ""}
          ORDER BY m.id DESC LIMIT ?`,
       )
-      .all(...[userId, q, ...(opts.conversationId ? [opts.conversationId] : []), ...(bot ? [userId] : []), Math.min(opts.limit ?? 30, 100)]) as {
+      .all(...[userId, userId, q, ...(opts.conversationId ? [opts.conversationId] : []), ...(bot ? [userId] : []), Math.min(opts.limit ?? 30, 100)]) as {
       id: number;
       snippet: string;
     }[];
     return rows.map((r) => {
       const message = this.getMessage(r.id)!;
-      const c = this.getConversation(message.conversationId, userId)!;
+      // Conversations from outside are for everyone in their channel, also for those who aren't in the thread now.
+      const c = this.getConversation(message.conversationId, userId) ?? this.outsideThread(message.conversationId);
       return { message, snippet: r.snippet, conversation: { id: c.id, type: c.type, name: c.name, members: c.members, ...(c.parentId ? { parentId: c.parentId } : {}) } };
     });
   }

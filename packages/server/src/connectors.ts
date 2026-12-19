@@ -28,7 +28,7 @@ const TYPING_END_MS = 6_000;
 /** Older than that, nobody needs to know it anymore. */
 const TYPING_OLD_MS = 10_000;
 /** What this server can do, for connectors that also have to work with older ones. */
-const FEATURES = ["plain", "typing", "details"];
+const FEATURES = ["plain", "typing", "details", "opened"];
 const MAX_SETTINGS = 30;
 const MAX_COMMANDS = 30;
 const MAX_STATE = 32 * 1024;
@@ -49,6 +49,8 @@ interface Described {
   leftOut: string[];
   /** It wants to know who's typing for outside, and says who's typing there. */
   typing?: true;
+  /** It wants to know when someone reads a conversation. */
+  opened?: true;
 }
 interface TypingNews {
   channelId: number;
@@ -136,7 +138,11 @@ export function parseDescribe(body: unknown): Described {
   const settings = list(body.settings, "settings", MAX_SETTINGS).map((s, i): ConnectorSetting => {
     const at = `settings[${i}]`;
     if (typeof s.name !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(s.name)) bad(`${at}.name must be a-z, 0-9 and -, a letter first, at most 32 characters`);
-    return { name: s.name as string, about: text(s.about, `${at}.about`, 120), ...flag(s.secret, at, "secret"), ...flag(s.required, at, "required"), ...example(s.example, at), ...choices(s.choices, at), ...when(s.when, at) };
+    const setting: ConnectorSetting = { name: s.name as string, about: text(s.about, `${at}.about`, 120), ...flag(s.secret, at, "secret"), ...flag(s.required, at, "required"), ...example(s.example, at), ...choices(s.choices, at), ...when(s.when, at) };
+    if (s.default === undefined) return setting;
+    const value = text(s.default, `${at}.default`, 200);
+    if (!value || s.secret || (setting.choices && !setting.choices.includes(value))) bad(`${at}.default must be ${s.secret ? "left out for a secret" : setting.choices ? "one of its choices" : "text"}`);
+    return { ...setting, default: value };
   });
   const commands = list(body.commands, "commands", MAX_COMMANDS).map((c, i): ConnectorCommand => {
     const at = `commands[${i}]`;
@@ -175,6 +181,7 @@ export function parseDescribe(body: unknown): Described {
     commands: commands.filter((c) => !BUILT_IN.has(c.name)),
     leftOut: commands.filter((c) => BUILT_IN.has(c.name)).map((c) => c.name),
     ...flag(body.typing, "the description", "typing"),
+    ...flag(body.opened, "the description", "opened"),
   };
 }
 
@@ -586,7 +593,10 @@ export class Connectors {
       if (t.pinned !== undefined) this.db.prepare("UPDATE connector_threads SET pinned = ? WHERE conversation_id = ?").run(t.pinned ? 1 : 0, id);
       if (assignee !== undefined) {
         this.db.prepare("UPDATE connector_threads SET assignee_id = ? WHERE conversation_id = ?").run(assignee?.id ?? null, id);
-        if (assignee) this.store.addMember(id, assignee.id);
+        if (assignee) {
+          this.store.addMember(id, assignee.id);
+          this.store.setPassing(id, assignee.id, false);
+        }
       }
       if (t.archived !== undefined && t.archived !== this.store.isArchived(id)) this.store.setArchived(id, t.archived as boolean);
       return id;
@@ -622,7 +632,7 @@ export class Connectors {
       const reopen = this.store.isArchived(id);
       // What belongs to a message isn't news of its own: the channel has that message's line already.
       const part = of !== undefined && !!this.had(channelId, of);
-      announce = saved.created || reopen || (!part && !this.store.memberIds(id).length);
+      announce = saved.created || reopen || (!part && (!this.store.memberIds(id).length || this.store.readerLeft(id, channelId)));
       if (reopen) {
         this.store.setArchived(id, false);
         this.host.push(id);
@@ -803,6 +813,14 @@ export class Connectors {
           this.host.publish(saved.id, m);
         }
       }
+      // For who used it: everyone reads for themselves.
+      if (isObject(body.thread) && body.thread.unread === true && e.user_id !== null) {
+        const id = this.threadId(channelId, this.ref(body.thread.ref, "thread.ref"));
+        if (id !== null) {
+          this.store.unseeThread(id, e.user_id);
+          this.host.push(id);
+        }
+      }
       // So that its copy in "Sent", when that's read, isn't taken for a new message.
       if (e.message_id !== null && ref) this.keepRef(channelId, ref, e.message_id);
     }
@@ -930,6 +948,19 @@ export class Connectors {
     if (c && this.thread(conversationId)) this.addEvent(c.connectorId, "archived", { archived, user: { username: by.username } }, { channelId: c.channelId, conversationId });
   }
 
+  /** Is this a connector's channel (not a thread in it)? */
+  isHome(conversationId: number): boolean {
+    return this.at(conversationId)?.channelId === conversationId;
+  }
+
+  /** Someone has a conversation from outside on their screen. True: there was something new in it for them. */
+  opened(conversationId: number, me: User): boolean {
+    if (me.bot || !this.store.isOutsideThread(conversationId) || !this.store.seeThread(conversationId, me.id)) return false;
+    const c = this.at(conversationId);
+    if (c && this.described(c.connectorId)?.opened) this.addEvent(c.connectorId, "opened", { user: { username: me.username } }, { channelId: c.channelId, conversationId });
+    return true;
+  }
+
   renamed(conversationId: number): void {
     const c = this.at(conversationId);
     if (c?.channelId === conversationId) this.channelsChanged(c.connectorId);
@@ -1045,6 +1076,7 @@ export class Connectors {
       this.db.prepare("UPDATE connectors SET builtin = 1, describe = ? WHERE user_id = ?").run(JSON.stringify(parseDescribe(fresh)), this.named(own));
     }
     this.db.prepare("INSERT INTO connector_channels (conversation_id, connector_id) VALUES (?, ?)").run(conversationId, this.named(own));
+    for (const s of this.described(this.named(own))?.settings ?? []) if (s.default) this.saveSetting(conversationId, s.name, s.default);
     this.runBuiltin();
     this.host.push(conversationId);
     for (const t of this.followed(conversationId)) this.host.push(t);
@@ -1101,6 +1133,10 @@ export class Connectors {
     return this.channelInfo(conversationId, me);
   }
 
+  private saveSetting(channelId: number, name: string, value: string): void {
+    this.db.prepare("INSERT OR REPLACE INTO connector_settings (conversation_id, name, value) VALUES (?, ?, ?)").run(channelId, name, encrypt(this.host.key, this.aad(channelId, name), value));
+  }
+
   /** Null: forget it. All of them or none. */
   set(conversationId: number, changes: Obj, me: User): ConnectorChannel {
     const c = this.mine(conversationId, me);
@@ -1117,7 +1153,7 @@ export class Connectors {
     this.db.transaction(() => {
       for (const [name, value] of entries)
         if (value === null) this.db.prepare("DELETE FROM connector_settings WHERE conversation_id = ? AND name = ?").run(conversationId, name);
-        else this.db.prepare("INSERT OR REPLACE INTO connector_settings (conversation_id, name, value) VALUES (?, ?, ?)").run(conversationId, name, encrypt(this.host.key, this.aad(conversationId, name), (value as string).trim()));
+        else this.saveSetting(conversationId, name, (value as string).trim());
       // What was wrong may be right now. If it isn't, the connector says so.
       this.db.prepare("UPDATE connector_channels SET problem = NULL WHERE conversation_id = ?").run(conversationId);
     })();

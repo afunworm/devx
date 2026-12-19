@@ -22,6 +22,8 @@ export interface Setting {
   choices?: string[];
   /** It's only used, and only needed, while these others have one of these values: { provider: ["gmail", "imap"] }. */
   when?: Record<string, string[]>;
+  /** What it starts with in a new channel. Not for secrets. Channels that are there already keep what they have. */
+  default?: string;
 }
 
 /** How to set it up, step by step: /connectors setup shows it. See "Guides" in the docs. */
@@ -49,6 +51,8 @@ export interface ThreadInput {
   assignee?: string | null;
   pinned?: boolean;
   archived?: boolean;
+  /** With a command's answer: it counts as unread again for who used it. */
+  unread?: true;
   /** Something small of yours (16 KB of JSON) that comes back as thread.data with each command, like what to answer to. */
   data?: object | null;
 }
@@ -169,6 +173,8 @@ export interface ConnectorOptions<State = unknown> {
   open?(channel: Channel<State>): Stop | void | Promise<Stop | void>;
   /** A thread was archived in the chat (or reopened by writing in it): do the same at your side. `{ note }` in the answer is shown in the thread, and an Error to who did it. */
   archived?(e: { channel: Channel<State>; thread: Thread; archived: boolean; user: RunUser }): unknown;
+  /** Someone here has read what came in, for example to mark it as read at your side too. Once for each person, until something new comes in. */
+  opened?(e: { channel: Channel<State>; thread: Thread; user: RunUser }): unknown;
   /**
    * Someone here is typing something for someone outside, or stopped: pass it on, if the other side can show that. It comes again
    * every few seconds while they type. `true` instead of a function: you only say who's typing there, with channel.typing().
@@ -339,6 +345,7 @@ export class Connector<State = unknown> {
       ...(this.opts.guides ? { guides: this.opts.guides } : {}),
       commands: Object.entries(this.commands).map(([name, { run: _, retry: __, ...c }]) => ({ name, ...c })),
       ...(this.opts.typing ? { typing: true } : {}), // older servers ignore what they don't know
+      ...(this.opts.opened ? { opened: true } : {}),
     });
     this.name = me.name;
     this.features = me.features ?? [];
@@ -507,7 +514,8 @@ export class Connector<State = unknown> {
       if (e.type === "archived") {
         const r = (await this.opts.archived?.({ channel, thread: e.thread!, archived: !!e.archived, user: e.user! })) as { note?: unknown } | null | undefined;
         if (typeof r?.note === "string") answer = { note: r.note };
-      } else if (e.type === "run") {
+      } else if (e.type === "opened") await this.opts.opened?.({ channel, thread: e.thread!, user: e.user! });
+      else if (e.type === "run") {
         const c = this.commands[e.command!];
         if (!c) throw new Error(`This connector doesn't have /${e.command} anymore`);
         if (!channel.data.ready) throw new Error("This channel isn't set up yet. An admin can: /connectors set");

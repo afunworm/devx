@@ -12,7 +12,7 @@ export type Item =
 /** Everything to show for a conversation, oldest first. */
 export function buildItems(model: ChatModel, id: number | null): Item[] {
   if (id === null) return (model.notices.get(-1) ?? []).map((n) => ({ kind: "notice", key: `n${n.id}`, n }));
-  const msgs = model.messages.get(id) ?? [];
+  const msgs = (model.messages.get(id) ?? []).flatMap((m) => model.shown(m) ?? []);
   const notes = [...(model.notices.get(id) ?? [])];
   const marker = model.markers.get(id);
   const items: Item[] = [];

@@ -2,6 +2,13 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.4.0 (2026-12-19)
+
+- **An email channel now shows what's left to do.** Each email has one line: `●` you haven't read it, `↩ mary` Mary answered, `→ bryan` it's assigned to Bryan. Once it's archived, its line is gone for everyone, until they write again. `/threads` and `/search` still find it. Other connectors work the same way.
+- **`/archive next`** archives the open email and opens the next unread one. `/next` goes on without archiving, and now skips what's answered already.
+- **Opening an email marks it as read in the mailbox**, in channels that get email from now on. For those you have: `/connectors set #channel mark-read opened`. `/markunread` makes it unread again, in the mailbox and for you here.
+- An email that you only read leaves your sidebar when you go on. It stays if you answered, wrote in it, or it's assigned to you.
+
 ## 1.3.0 (2026-12-19)
 
 - **`/next`** opens the next email you haven't read, also from within another one, so you can go through them: `/reply`, `/archive`, `/next`. Pinned ones come first, then the newest. It skips what's archived or assigned to someone else. It works for every connector.

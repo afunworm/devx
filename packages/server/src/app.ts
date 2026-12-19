@@ -229,6 +229,18 @@ export function createApp(
   /** Sends a message to every member of its conversation (bots: only if they may see it). */
   const publish = (conversationId: number, message: Message) => {
     for (const uid of store.memberIds(conversationId)) if (!store.isBot(uid) || store.botSees(message.id, uid)) emit(uid, { type: "msg", message });
+    pushLine(message.threadId ?? conversationId);
+  };
+
+  /** Tells the people in its channel where a conversation from outside stands now. `only`: just this person. */
+  const pushLine = (threadId: number, only?: number) => {
+    const parent = store.isOutsideThread(threadId) ? store.parentOf(threadId) : null;
+    if (parent === null) return;
+    for (const uid of only === undefined ? store.memberIds(parent) : [only]) {
+      if (!clients.has(uid) || store.isBot(uid)) continue;
+      const lines = store.lines(parent, uid, threadId);
+      emit(uid, { type: "lines", conversationId: parent, lines, ...(lines.length ? {} : { gone: [threadId] }) });
+    }
   };
 
   /** Counts something a bot posts, and refuses it when it posts too much. */
@@ -248,6 +260,7 @@ export function createApp(
       if (!conversation) continue;
       for (const c of clients.get(uid) ?? []) sendTo(c, { type: "conversation", conversation, open: c === opener });
     }
+    pushLine(conversationId);
   };
 
   const system = (conversationId: number, text: string) => publish(conversationId, store.addSystemMessage(conversationId, text));
@@ -1388,6 +1401,7 @@ export function createApp(
       const before = url.searchParams.get("before");
       const limit = url.searchParams.get("limit");
       const out: HistoryResponse = store.history(id, { before: before ? Number(before) : undefined, limit: limit ? Number(limit) : undefined, bot: me.bot ? me.id : undefined });
+      if (!me.bot && connectors.isHome(id)) out.lines = store.lines(id, me.id);
       return send(res, 200, out);
     }
     throw new HttpError(404, "Not found");
@@ -1481,7 +1495,7 @@ export function createApp(
 
     function handle(msg: ClientMessage) {
       if (me.bot && !BOT_MESSAGES.has(msg.type)) return fail(`Bots can't do that (${msg.type})`);
-      if (exporting.closed && !READING.has(msg.type)) return msg.type === "read" || msg.type.startsWith("typing") || msg.type === "progress" ? undefined : fail(exporting.closed);
+      if (exporting.closed && !READING.has(msg.type)) return msg.type === "read" || msg.type === "close" || msg.type.startsWith("typing") || msg.type === "progress" ? undefined : fail(exporting.closed);
       switch (msg.type) {
         case "ping":
           return reply({ type: "pong" });
@@ -1526,8 +1540,20 @@ export function createApp(
         }
 
         case "read":
-          if (store.isMember(msg.conversationId, me.id)) store.markRead(msg.conversationId, me.id, msg.messageId);
+          if (store.isMember(msg.conversationId, me.id)) {
+            store.markRead(msg.conversationId, me.id, msg.messageId);
+            if (connectors.opened(msg.conversationId, me)) pushLine(msg.conversationId, me.id);
+          }
           return;
+
+        case "close": {
+          const id = msg.conversationId;
+          if (!store.isMember(id, me.id)) return;
+          if (!store.isPassing(id, me.id)) return reply({ type: "conversation", conversation: store.getConversation(id, me.id)!, open: false });
+          store.removeMember(id, me.id);
+          emit(me.id, { type: "removed", conversationId: id });
+          return pushConversation(id);
+        }
 
         case "dm": {
           const [other] = resolveUsers([msg.username]);
@@ -1572,8 +1598,12 @@ export function createApp(
           if (!name || name.length > MAX_GROUP_NAME) fail(`Thread names: 1–${MAX_GROUP_NAME} characters`);
           let id = store.findThread(parent, name);
           if (id !== null) {
-            if (store.addMember(id, me.id)) pushConversation(id, client);
+            const joined = store.addMember(id, me.id);
+            if (joined && store.isOutsideThread(id)) store.setPassing(id, me.id, true);
+            const news = connectors.opened(id, me);
+            if (joined) pushConversation(id, client);
             else reply({ type: "conversation", conversation: store.getConversation(id, me.id)!, open: true });
+            if (news) pushLine(id, me.id);
             return;
           }
           const bots = store.botsReadingAll(parent).map((b) => store.getUserById(b)!);
@@ -1686,6 +1716,7 @@ export function createApp(
             const { messages, more } = store.messagesAfter(conversationId, after, undefined, bot);
             if (messages.length || more) reply({ type: "history", conversationId, messages, more });
             if (more) continue; // they reload the conversation anyway
+            if (!me.bot && connectors.isHome(conversationId)) reply({ type: "lines", conversationId, lines: store.lines(conversationId, me.id), all: true });
             const since = new Date(Date.now() - CATCHUP_EDITS_MS).toISOString();
             for (const message of store.changedSince(conversationId, after, since, bot)) reply({ type: "msg", message });
           }

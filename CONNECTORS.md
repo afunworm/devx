@@ -106,7 +106,8 @@ What the library does for you:
 - `channel.problem(text)`: what's wrong, like a password that isn't accepted. `null` when it works again. Admins in that channel are told.
 - A command's `run` gets `{ channel, thread, text, user, file, again }`. Throw an `Error` if it didn't work: its message is shown to the person, so make it one they can use, without secrets in it.
 - `typing({ channel, thread, user, on })` and `channel.typing(threadRef, name, on)`: who's typing, both ways. See "Live chat".
-- `connector.features`: what this chat server can do, like `["plain", "typing", "details"]`. Empty on servers older than 2.14.
+- `opened({ channel, thread, user })`: someone here read what came in, so you can mark it as read at your side. Once for each person, until something new comes in (/dev/x 1.4 or newer; older servers never call it).
+- `connector.features`: what this chat server can do, like `["plain", "typing", "details", "opened"]`. Empty on servers older than 2.14.
 - `archived({ channel, thread, archived, user })`: someone archived a thread, or reopened it by writing in it. Return `{ note: "…" }` to say something in the thread. If it throws, that person is told why (both from 2.16 on).
 
 `examples/form-connector.mjs` in the package is a larger one: a contact form with `/reply`, `/assign` and `/pin`.
@@ -117,6 +118,8 @@ Up to 30. `name` is `a-z`, `0-9` and `-`, a letter first. `about` says what it i
 
 - `choices: ["gmail", "imap"]`: it can only be one of these. They're suggested.
 - `when: {"provider": ["gmail"]}`: it's only used, shown and required while the setting `provider` is one of these. That other setting can't have a `when` itself. It's not in the settings you get while it isn't used.
+
+`default` is what it starts with in a new channel (/dev/x 1.4 or newer, not for secrets). Channels that are there already keep what they have, so treat a missing value as before. With the choices `yes` and `no` it's a switch in the settings panel.
 
 Every value is text. Check it in `open`, and throw an error that says what's wrong.
 
@@ -180,7 +183,8 @@ A command with `sends` in a thread shows in the thread at once, as "sending", th
 - `data` in a thread: up to 16 KB of JSON that the chat keeps for you, like what you need to answer it. You get it with each command, **as it was when the command was used**: if something else came in meanwhile, a `/reply` still goes to the people it said. `null` deletes it.
 - `to`: who gets what's sent, for each command or for all. Update it when someone joins or leaves the conversation.
 - `assignee`: a username, or `null`. They must be in the channel, and then follow the thread. If they aren't, you get an error you can pass on as it is.
-- `pinned`, `archived`: true or false. Archive a thread when it's closed at your side.
+- `pinned`, `archived`: true or false. Archive a thread when it's closed at your side: its line then leaves the channel, until something new comes in.
+- `unread`: only `true`, and only in a command's answer: the conversation counts as unread again for who used the command (/dev/x 1.4 or newer).
 - `how`: `"in"` from outside (the default), `"out"` sent to them from elsewhere, like from a phone's mail app, `"note"` an internal note kept there.
 - `files` in a message and `of` in what belongs to it (/dev/x 1.2 or newer, older servers ignore it): post the message with `files: 2`, then its two files with `of: "<the message's ref>"`. The channel then has one line for all of it, with 📎 2. Without `of`, each file of a thread that nobody follows yet gets a line of its own. A message can have `of` too.
 - `details` in a message (2.16 or newer, older servers ignore it): what an email says above its text, like `{"title": "Re: Invoice 1042", "to": "support@acme.com", "cc": "tom@acme.com", "at": "2026-12-19T10:02:00Z"}`. All of it is optional. The chat shows it above the message, with the sender's name and address. `at` is when it was written, shown in each reader's own time. `title` can have 200 characters, `to` and `cc` 300. Leave it out for chats, where it would only be in the way.
@@ -215,6 +219,8 @@ and call `channel.typing(threadRef, "Jane", true)` when someone types there.
 - To outside: `on: true` at most every 3 seconds while someone types something that would reach them, and `on: false` when they stop, clear it or send it. Never what they type, and never for what stays in the chat. If `on: false` gets lost, forget it after about 10 seconds.
 - Nothing of this is kept or repeated, and it's fine to lose some.
 
+With `"opened": true` in the description you also get events like `{"id": 44, "type": "opened", "channel": 7, "thread": {…}, "user": {"username": "mary"}}`: answer them like the others. Older servers ignore it.
+
 **Older chat servers** ignore `plain` and `typing` in the description, so always send them. The answer of `PUT /api/connector` has `"features": ["plain", "typing"]` from 2.14 on. Without that field there's no `POST /api/connector/typing` (you'd get a 404). The library looks at it for you: `channel.typing()` does nothing there.
 
 ## Never twice
@@ -240,7 +246,7 @@ The answer has your channels. `GET /api/connector` gives the same again:
 
 ```
 {"v": 1, "name": "email", "leftOut": [], "maxText": 4000, "maxFileBytes": 52428800,
- "features": ["plain", "typing", "details"],
+ "features": ["plain", "typing", "details", "opened"],
  "channels": [{"id": 7, "type": "channel", "name": "support", "ready": true, "state": null,
                "settings": {"host": "mail.acme.com", "password": "…"}}]}
 ```
