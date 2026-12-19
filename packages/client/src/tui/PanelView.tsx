@@ -158,7 +158,7 @@ export function PanelView({ panel, width, height, active, onFilling, taken, onLe
         const shown = shownValue(field, value, changed);
         return (
           <Box key={`f${field.name}`} height={1}>
-            <Text color={on ? theme.accent : theme.text} bold={on}>{label}</Text>
+            <Text color={on ? theme.accent : field.locked ? (theme.dim ?? "gray") : theme.text} bold={on}>{label}</Text>
             {edit && edit.field.name === field.name ? (
               <LineInput value={edit.text} onChange={(text) => setEdit({ field, text })} onSubmit={finish} width={valueW} active={active} mask={!!field.secret} menu="open" escTaken placeholder={field.secret ? "hidden: paste it here, then Enter" : (field.example ?? "")} history={[]} />
             ) : (

@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.7.2 (2026-12-19)
+
+- `/keys configure` now shows F11 too, locked, and says why: terminals and browsers use it for full screen. F10 and F12 say what they do with several servers, and that you can change that.
+
 ## 1.7.1 (2026-12-19)
 
 - **F2 and F3 are free for your own commands.** With several servers, F10 now goes to the next one and F12 shows all or one in the sidebar. Change those too with `/keys configure`: they're the commands `/servers next` and `/servers all`.

@@ -219,6 +219,11 @@ test("keys: mine for here, mine everywhere, the connector's, the chat's; one key
   const field = (name: string) => panel.spec.rows.flatMap((r) => ("field" in r && r.field.name === name ? [r.field] : []))[0]!;
   assert.deepEqual([panel.current!.kind === "field" && panel.current!.field.name, field("all F1").fallback, field("2 F6").fallback], ["all F9", "/help", "/markread"]);
   assert.ok(panel.press("F6") && panel.current!.kind === "field" && panel.current!.field.name === "2 F6");
+  // F11 is there to say why it can't have one; F10 and F12 can
+  panel.set(field("all F11"), "/who");
+  assert.deepEqual([panel.count, !!field("all F11").locked, !!field("all F10").locked, !!field("all F12").locked], [0, true, false, false]);
+  assert.match(field("all F10").about, /next server, unless you put something else here/);
+  assert.deepEqual(panel.spec.rows.flatMap((r) => ("field" in r && r.field.name.startsWith("all ") ? [r.field.label] : [])).slice(-3), ["F10", "F11", "F12"]);
   panel.set(field("all F9"), "weather San Diego");
   panel.set(field("all F1"), "/who");
   panel.set(field("2 F6"), "OFF");

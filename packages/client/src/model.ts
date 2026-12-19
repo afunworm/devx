@@ -556,7 +556,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     }
     if (!this.myKeys) return this.say("This server is too old for your own keys: it needs /dev/x 1.7", "error");
     const name = key.toUpperCase();
-    if (name && !(keyNames as readonly string[]).includes(name)) return this.say(`${name.slice(0, 10)} can't have a command. These can: ${keyNames.join(", ")}`, "error");
+    if (name && name !== "F11" && !(keyNames as readonly string[]).includes(name)) return this.say(`${name.slice(0, 10)} can't have a command. These can: ${keyNames.join(", ")}`, "error");
     this.openPanel(keysPanel(this.panelHost), name ? `all ${name}` : undefined);
   }
 

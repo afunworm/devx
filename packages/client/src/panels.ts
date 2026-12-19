@@ -104,6 +104,11 @@ function keyCommand(typed: string): string {
   return c;
 }
 
+/** Without this row it would look forgotten. */
+const F11: PanelRow = { field: { name: "all F11", label: "F11", about: "full screen, in your terminal and your browser", value: "", fallback: "full screen", locked: "they keep this key for themselves, so it can't have a command" } };
+/** What else these do, for who has several servers. */
+const SERVER_KEYS: Partial<Record<KeyName, string>> = { F10: "goes to the next server", F12: "shows all servers in the sidebar, or one" };
+
 /** /keys configure */
 export function keysPanel(h: PanelHost): PanelSpec {
   const mine = h.keys() ?? {};
@@ -119,7 +124,11 @@ export function keysPanel(h: PanelHost): PanelSpec {
     title: "Keys",
     rows: [
       { heading: "Everywhere" },
-      ...fields("all", (key) => `the command that ${key} runs in every conversation. One that needs more text, or goes to someone outside, is only typed for you`, (key) => (suggested[key]?.everywhere ? suggested[key].command : undefined)),
+      ...fields(
+        "all",
+        (key) => `the command that ${key} runs in every conversation. ${SERVER_KEYS[key] ? `With several servers it ${SERVER_KEYS[key]}, unless you put something else here` : "One that needs more text, or goes to someone outside, is only typed for you"}`,
+        (key) => (suggested[key]?.everywhere ? suggested[key].command : undefined),
+      ).flatMap((row, i) => (keyNames[i] === "F12" ? [F11, row] : [row])),
       ...(home
         ? [
             { heading: `Only in ${h.label(home)}` },
