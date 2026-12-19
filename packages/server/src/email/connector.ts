@@ -5,7 +5,7 @@ import { ApiError, type Channel, Connector, type ConnectorOptions, type Run, typ
 import { about, commands, settings } from "./describe.js";
 import { type GraphOptions, GraphMailbox } from "./graph.js";
 import { type ImapOptions, ImapMailbox } from "./imap.js";
-import { distinct, fitting, type Mail, type Mailbox, parseCompose, type Person, type Place, Refused, reSubject, same, titleOf, who } from "./mail.js";
+import { distinct, fitting, type Mail, type Mailbox, parseAddresses, parseCompose, parseForward, type Person, type Place, Refused, reSubject, same, titleOf, who } from "./mail.js";
 
 const CHECK_MS = 20_000;
 const DAY_MS = 86_400_000;
@@ -22,10 +22,16 @@ interface Data {
   subject: string;
   /** /reply */
   to: Person[];
+  /** Only if somebody added them, with /recipients. */
+  cc?: Person[];
   /** /replyall. Null: too many. */
   all: { to: Person[]; cc: Person[] } | null;
   /** The latest emails, to find them in the mailbox. */
   refs: string[];
+  /** The email to forward, if that's not `key`: our own answer isn't what people want to pass on. */
+  came?: unknown;
+  /** Who it was before /recipients changed it. */
+  was?: Pick<Data, "to" | "all">;
 }
 
 export interface EmailOptions extends Pick<ConnectorOptions, "token" | "serverUrl" | "log"> {
@@ -40,8 +46,9 @@ const MAX_DATA = 15_000;
 function fit(d: Data): Data {
   const size = (x: Data) => JSON.stringify(x).length;
   if (size(d) <= MAX_DATA) return d;
+  if (d.was) return fit({ ...d, was: undefined });
   const bare = (list: Person[]) => list.map((p) => ({ name: "", address: p.address }));
-  const short: Data = { ...d, subject: d.subject.slice(0, 500), to: bare(d.to), all: d.all && { to: bare(d.all.to), cc: bare(d.all.cc) } };
+  const short: Data = { ...d, subject: d.subject.slice(0, 500), to: bare(d.to), ...(d.cc ? { cc: bare(d.cc) } : {}), all: d.all && { to: bare(d.all.to), cc: bare(d.all.cc) } };
   if (size(short) <= MAX_DATA) return short;
   const less = { ...short, all: null };
   return size(less) <= MAX_DATA ? less : { ...less, to: [] };
@@ -55,7 +62,7 @@ function recipientsOf(m: Mail, own: string): Pick<Data, "to" | "all"> {
   return { to: (to.length ? to : distinct(first)).slice(0, MAX_RECIPIENTS), all: all.to.length + all.cc.length > MAX_RECIPIENTS ? null : all };
 }
 
-const shownTo = (d: Pick<Data, "to" | "all">): Record<string, string> => ({ "": who(d.to), replyall: d.all ? who([...d.all.to, ...d.all.cc]) || who(d.to) : "too many people" });
+const shownTo = (d: Pick<Data, "to" | "cc" | "all">): Record<string, string> => ({ "": who([...d.to, ...(d.cc ?? [])]), forward: "the addresses you type first", replyall: d.all ? who([...d.all.to, ...d.all.cc]) || who(d.to) : "too many people" });
 
 /** One mailbox and its channel. */
 class Desk {
@@ -195,11 +202,70 @@ class Desk {
     const d = thread!.data as Data | null;
     if (!d?.to.length) throw new Error("There's nobody to answer here. Answer it in the mailbox");
     if (all && !d.all) throw new Error(`There are more than ${MAX_RECIPIENTS} people in it. Answer it in the mailbox`);
-    const { to, cc } = all && d.all!.to.length ? d.all! : { to: d.to, cc: [] };
+    const { to, cc } = all && d.all!.to.length ? d.all! : { to: d.to, cc: d.cc ?? [] };
     const sent = await this.send({ to, cc, subject: reSubject(d.subject), text: this.signed(text, user.username), key: d.key, ...(file ? { file: { name: file.name, content: await file.content() } } : {}) });
     if (["opened", "answered", "always"].includes(this.channel.settings["mark-read"] ?? "")) await this.mark(thread!, true).catch((err: Error) => this.log(`${this.channel.name}: couldn't mark emails as read: ${err.message}`));
-    const data = fit({ ...d, key: sent.key, refs: fitting([sent.ref, ...d.refs].slice(0, 20), 4_000) });
+    const data = fit({ ...d, key: sent.key, came: d.came ?? d.key, refs: fitting([sent.ref, ...d.refs].slice(0, 20), 4_000) });
     return { ref: sent.ref, to: who([...to, ...cc]), thread: { ref: thread!.ref, data }, ...(sent.note ? { note: sent.note } : {}) };
+  }
+
+  /** The thread stays as it is: replies still go to who wrote, until somebody answers what was forwarded. */
+  async forward({ thread, text, user }: Run): Promise<RunResult> {
+    const d = thread!.data as Data | null;
+    if (!d) throw new Error("There's no email to forward here. Do it in the mailbox");
+    const m = parseForward(text);
+    let ref = "";
+    try {
+      const sent = await this.box.forward({ to: m.to, text: this.signed(m.text, user.username), key: d.came ?? d.key }, (r) => this.ours.add((ref = r)));
+      return { ref: sent.ref, to: who(m.to), ...(sent.note ? { note: sent.note } : {}) };
+    } catch (err) {
+      this.ours.delete(ref);
+      throw err;
+    }
+  }
+
+  /** Who gets the replies, until the next email comes in: that one says it anew. */
+  recipients({ thread, text, user }: Run): RunResult {
+    const d = thread!.data as Data | null;
+    if (!d) throw new Error("There's nobody to answer here. Answer it in the mailbox");
+    const usage = "/recipients add tom@acme.com, /recipients cc tom@acme.com, /recipients remove tom@acme.com, /recipients set tom@acme.com (only them), /recipients reset";
+    const now = (x: Data) => {
+      const part = (to: Person[], cc: Person[]) => `${who(to) || "nobody"}${cc.length ? `, Cc: ${who(cc)}` : ""}`;
+      return `/reply goes to ${part(x.to, x.cc ?? [])}\n/replyall goes to ${x.all ? part(x.all.to, x.all.cc) : "too many people, so only from the mailbox"}`;
+    };
+    if (!text.trim()) return { text: `${now(d)}\n\nChange it, until the next email comes in:\n${usage.replaceAll(", /", "\n/")}` };
+    const [, typed = "", rest = ""] = /^(\S+)\s*([^]*)$/.exec(text.trim()) ?? [];
+    const action = typed.toLowerCase();
+    const was = d.was ?? { to: d.to, all: d.all };
+    const save = (to: Pick<Data, "to" | "cc" | "all">, note: string, kept?: Data["was"]): RunResult => {
+      const data = fit({ ...d, ...to, was: kept });
+      return { text: now(data), note: `${user.username} ${note}`, thread: { ref: thread!.ref, to: shownTo(data), data } };
+    };
+    if (action === "reset" && !rest) {
+      if (!d.was) throw new Error("Nobody changed who gets the replies");
+      return save({ ...d.was, cc: undefined }, "set the recipients of replies back");
+    }
+    if (!["add", "cc", "remove", "set"].includes(action)) throw new Error(`Write it like this: ${usage}`);
+    const some = parseAddresses(rest, `Write it like this: /recipients ${action} tom@acme.com`);
+    if (some.some((p) => same(p.address, this.own))) throw new Error(`${this.own} is this mailbox`);
+    const known = [...d.to, ...(d.cc ?? []), ...(d.all ? [...d.all.to, ...d.all.cc] : [])];
+    const named = some.map((p) => known.find((k) => same(k.address, p.address)) ?? p);
+    const addresses = some.map((p) => p.address);
+    if (action === "set") return save({ to: named, cc: undefined, all: { to: named, cc: [] } }, `made replies go only to ${who(named)}`, was);
+    if (action === "remove") {
+      const missing = addresses.find((a) => !known.some((k) => same(k.address, a)));
+      if (missing) throw new Error(`${missing} doesn't get the replies`);
+    }
+    const change = ({ to, cc }: { to: Person[]; cc: Person[] }) => ({
+      to: [...distinct(to, addresses), ...(action === "add" ? named : [])],
+      cc: [...distinct(cc, addresses), ...(action === "cc" ? named : [])],
+    });
+    const reply = change({ to: d.to, cc: d.cc ?? [] });
+    const all = d.all && change(d.all);
+    if (!reply.to.length) throw new Error("Then /reply would go to nobody. Add somebody first, or: /recipients set tom@acme.com");
+    if (reply.to.length + reply.cc.length > MAX_RECIPIENTS) throw new Error(`That's more than ${MAX_RECIPIENTS} people`);
+    const words = action === "add" ? `added ${who(named)} to the replies` : action === "cc" ? `added ${who(named)} to the replies, as Cc` : `took ${who(named)} out of the replies`;
+    return save({ to: reply.to, cc: reply.cc.length ? reply.cc : undefined, all: all && (all.to.length + all.cc.length > MAX_RECIPIENTS ? null : all) }, words, was);
   }
 
   async compose({ text, user }: Run): Promise<RunResult> {
@@ -247,6 +313,8 @@ export function emailConnector(o: EmailOptions = {}): Connector {
       reply: { ...commands.reply, run: (r) => desk(r.channel).reply(r) },
       replyall: { ...commands.replyall, run: (r) => desk(r.channel).reply(r, true) },
       replyfile: { ...commands.replyfile, run: (r) => desk(r.channel).reply(r) },
+      forward: { ...commands.forward, run: (r) => desk(r.channel).forward(r) },
+      recipients: { ...commands.recipients, run: (r) => desk(r.channel).recipients(r) },
       compose: { ...commands.compose, run: (r) => desk(r.channel).compose(r) },
       assign: {
         ...commands.assign,

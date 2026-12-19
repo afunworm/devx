@@ -107,7 +107,7 @@ What the library does for you:
 - A command's `run` gets `{ channel, thread, text, user, file, again }`. Throw an `Error` if it didn't work: its message is shown to the person, so make it one they can use, without secrets in it.
 - `typing({ channel, thread, user, on })` and `channel.typing(threadRef, name, on)`: who's typing, both ways. See "Live chat".
 - `opened({ channel, thread, user })`: someone here read what came in, so you can mark it as read at your side. Once for each person, until something new comes in (/dev/x 1.4 or newer; older servers never call it).
-- `connector.features`: what this chat server can do, like `["plain", "typing", "details", "opened", "keys"]`. Empty on servers older than 2.14.
+- `connector.features`: what this chat server can do, like `["plain", "typing", "details", "opened", "keys", "addressed"]`. Empty on servers older than 2.14.
 - `archived({ channel, thread, archived, user })`: someone archived a thread, or reopened it by writing in it. Return `{ note: "…" }` to say something in the thread. If it throws, that person is told why (both from 2.16 on).
 
 `examples/form-connector.mjs` in the package is a larger one: a contact form with `/reply`, `/assign` and `/pin`.
@@ -146,6 +146,7 @@ Up to 30. They're only suggested, and only work, in your channels. Two connector
 - `where`: `"thread"` for a conversation from outside, `"channel"` for the channel and everything in it (`/compose`, `/unread`).
 - `hint`: what it does, up to 60 characters. `example`: an example of the text it takes; leave it out if it takes none. `optional: true`: it also works without the text. If the example starts with `@`, people are suggested.
 - `sends: true`: the text leaves the chat. While someone types it, the chat shows who gets it.
+- `addressed: true` (with `sends`; 1.8 or newer, older servers ignore it): its text starts with who gets it, like `/forward tom@acme.com, jane@acme.com Text`. The chat then shows those addresses while someone types, not who the thread is with. For older versions, put something like "the addresses you type first" in the thread's `to` for that command.
 - `confirm: true`: the chat asks first. For what can't be undone.
 - `key` (1.7 or newer, in `connector.features` as `"keys"`): a function key to suggest for it, `"F4"` to `"F10"` or `"F12"`, each only once. Only for a command or two that people use all day. It works in your channels, people's own keys come first (`/keys configure`), and a command with `sends` or one that needs text is only typed into the input. The chat itself has F4 for `/next` and F8 for `/archive next` there; yours would replace them. For people with several servers, F10 and F12 go between those instead. Older servers ignore it.
 - `file: true` (with `sends`): it sends the last file that person uploaded in the thread. You get `file` with its name and content.
@@ -247,7 +248,7 @@ The answer has your channels. `GET /api/connector` gives the same again:
 
 ```
 {"v": 1, "name": "email", "leftOut": [], "maxText": 4000, "maxFileBytes": 52428800,
- "features": ["plain", "typing", "details", "opened", "keys"],
+ "features": ["plain", "typing", "details", "opened", "keys", "addressed"],
  "channels": [{"id": 7, "type": "channel", "name": "support", "ready": true, "state": null,
                "settings": {"host": "mail.acme.com", "password": "…"}}]}
 ```
@@ -324,7 +325,7 @@ The one that comes with /dev/x uses only what's on this page. What it does, for 
 - It reads the "Sent" folder too, with `how: "out"`, so answers from a phone show up. What it sent itself it returned as `ref`, so that isn't posted again.
 - What's needed to answer is in the thread's `data`, and who gets it in `to`, with their addresses: a name alone can say anything.
 - It posts the text, without the earlier emails quoted below it. If that's in doubt, all of it. It never loads pictures or links.
-- Commands: `/reply`, `/replyall`, `/replyfile`, `/compose`, `/assign`, `/pin`, `/unpin`, `/markread`, `/markunread`, `/trash`, `/spam`.
+- Commands: `/reply`, `/replyall`, `/replyfile`, `/forward`, `/recipients`, `/compose`, `/assign`, `/pin`, `/unpin`, `/markread`, `/markunread`, `/trash`, `/spam`.
 
 ## Another chat or a help desk
 

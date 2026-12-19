@@ -27,3 +27,10 @@ export function pressed(command: string, at: { isAdmin: boolean; here: readonly 
   const r = resolvePlugin(plugin, at.plugins.get(plugin)!, rest);
   return args.includes("-y") || ("answer" in r && r.answer.startsWith("Usage:")) ? "type" : "run";
 }
+
+/** "/markread && /archive next": one after the other, as in a shell. */
+export const chainOf = (command: string): string[] => command.split(/ && (?=\/)/);
+
+/** These go to another conversation. What came after them would be done there, to something nobody has looked at. */
+const LEAVES = /^\/(next|open|dm|msg|join|j|leave|quit|exit|archive\s+next|threads?\s+(open|create)|channels?\s+(join|create)|groups?\s+create|servers?\s+(next|open|login|add))(\s|$)/i;
+export const leavesTooEarly = (command: string): string | undefined => chainOf(command).slice(0, -1).find((c) => LEAVES.test(c));

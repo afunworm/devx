@@ -2,7 +2,7 @@
 // A connector calls us, never the other way around, and gets only the commands meant for it: never what people write here.
 // Each channel belongs to one connector at most; one connector can have many channels, each with its own settings.
 import type http from "node:http";
-import { connectorKeys } from "@devx/protocol";
+import { connectorKeys, NO_ADDRESS, typedAddresses } from "@devx/protocol";
 import { formatBytes, MAX_BODY, MAX_GROUP_NAME, normalizeUsername, type ConnectorAnswer, type ConnectorChannel, type ConnectorCommand, type ConnectorInfo, type ConnectorSetting, type Message, type User, repliesText } from "@devx/protocol";
 import { BUILT_IN } from "devx/commands";
 import { newConnectorToken } from "./auth.js";
@@ -29,7 +29,7 @@ const TYPING_END_MS = 6_000;
 /** Older than that, nobody needs to know it anymore. */
 const TYPING_OLD_MS = 10_000;
 /** What this server can do, for connectors that also have to work with older ones. */
-const FEATURES = ["plain", "typing", "details", "opened", "keys"];
+const FEATURES = ["plain", "typing", "details", "opened", "keys", "addressed"];
 const MAX_SETTINGS = 30;
 const MAX_COMMANDS = 30;
 const MAX_STATE = 32 * 1024;
@@ -151,6 +151,7 @@ export function parseDescribe(body: unknown): Described {
     if (c.where !== "channel" && c.where !== "thread") bad(`${at}.where must be "channel" or "thread"`);
     if (c.file === true && (c.where !== "thread" || c.sends !== true)) bad(`${at}.file needs "where": "thread" and "sends": true`);
     if (c.plain === true && (c.where !== "thread" || c.sends !== true || typeof c.example !== "string" || !c.example.trim())) bad(`${at}.plain needs "where": "thread", "sends": true and an "example" of its text`);
+    if (c.addressed === true && (c.sends !== true || c.plain === true)) bad(`${at}.addressed needs "sends": true, and can't have "plain"`);
     // With these, every message would take a file with it, or ask first.
     if (c.plain === true && (c.file || c.confirm)) bad(`${at}.plain can't have "${c.file ? "file" : "confirm"}"`);
     if (c.key !== undefined && !(connectorKeys as readonly unknown[]).includes(c.key)) bad(`${at}.key must be one of ${connectorKeys.join(", ")}`);
@@ -161,6 +162,7 @@ export function parseDescribe(body: unknown): Described {
       ...example(c.example, at),
       ...flag(c.optional, at, "optional"),
       ...flag(c.sends, at, "sends"),
+      ...flag(c.addressed, at, "addressed"),
       ...flag(c.confirm, at, "confirm"),
       ...flag(c.file, at, "file"),
       ...flag(c.plain, at, "plain"),
@@ -924,7 +926,7 @@ export class Connectors {
       }
       this.stopTyping(`${conversationId} ${me.id}`);
       this.host.beforePost(conversationId, me);
-      const m = this.store.addMessage(conversationId, me.id, shown || `/${name}`, "text", null, undefined, { out: { to: this.recipients(conversationId, name), state: "sending" } });
+      const m = this.store.addMessage(conversationId, me.id, shown || `/${name}`, "text", null, undefined, { out: { to: command.addressed ? cleanLine(typedAddresses(text), 200) || NO_ADDRESS : this.recipients(conversationId, name), state: "sending" } });
       this.host.publish(conversationId, m);
       this.addEvent(c.connectorId, "run", { command: name, text, user, data: thread!.data, ...(file ? { file } : {}) }, { ...at, messageId: m.id });
       return online ? {} : { note: `${c.name} isn't running right now. It sends this as soon as it's back.` };

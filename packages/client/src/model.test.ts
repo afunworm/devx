@@ -9,7 +9,7 @@ import { shownValue } from "./panel.js";
 import { ChatModel, helpLines } from "./model.js";
 import { headingColor, THEMES } from "./themes.js";
 import { helpRows } from "./page.js";
-import { pressed } from "./keys.js";
+import { leavesTooEarly, pressed } from "./keys.js";
 import type { SavedTheme, Theme } from "@devx/protocol";
 import { people, split } from "./people.js";
 import { displayWidth } from "./format.js";
@@ -235,6 +235,12 @@ test("keys: mine for here, mine everywhere, the connector's, the chat's; one key
   await panel.save();
   assert.match(panel.note!.text, /isn't a command/);
   panel.undo(field("all F5"));
+  panel.set(field("all F5"), "archive next && markread");
+  await panel.save();
+  assert.match(panel.note!.text, /\/archive next goes to another conversation, so it has to be the last one/);
+  panel.set(field("all F5"), "markread&&archive next");
+  await panel.save();
+  assert.deepEqual(sent.at(-1), { type: "keys", keys: { F5: "/markread && /archive next" } });
   m.leavePanel();
   assert.deepEqual([press(3, "F6"), press(1, "F1"), press(1, "F9")], ["", "/who", ""]);
   assert.match(allNotes(m, 1), /F9 is \/weather San Diego, which doesn't work here/);
@@ -246,6 +252,38 @@ test("keys: mine for here, mine everywhere, the connector's, the chat's; one key
   m.handleServer({ type: "keys", keys: { all: { F1: "off" } } });
   assert.equal(press(1, "F1"), "");
   assert.deepEqual(["/users", "/channels create", "/gif", "/gif cats", "/plugins yes", "/delete -y 3", "/post", "/dice roll 2d6", "/dice roll", "/dice", "/nothing"].map((c) => pressed(c, at)), ["run", "type", "type", "run", "type", "type", "type", "run", "type", "run", null]);
+  // Several on one key: in turn, until one doesn't work
+  m.open(3);
+  const ranHere: string[] = [];
+  let works = true;
+  (api as any).runConnector = async (id: number, command: string) => {
+    await new Promise((r) => setTimeout(r, 5));
+    ranHere.push(`${command} ${id}`);
+    if (!works) throw new Error("No mailbox");
+    return {};
+  };
+  const chain = async (command: string, while_ = () => {}) => {
+    m.handleServer({ type: "keys", keys: { all: { F9: command } } });
+    m.open(3);
+    ranHere.length = sent.length = 0;
+    m.pressKey("F9", "", (c) => ran.push(c));
+    while_();
+    await new Promise((r) => setTimeout(r, 40));
+    return [...ranHere, ...sent.filter((x: any) => x.type === "archive").map((x: any) => `archive ${x.conversationId}`)];
+  };
+  assert.deepEqual(await chain("/markread && /archive next"), ["markread 3", "archive 3"]);
+  m.handleServer(hello);
+  m.handleServer({ type: "keys", keys: { all: { F9: "/markread && /archive next" } } });
+  m.open(3);
+  assert.match(m.keyHints().map((k) => k.label).join(), /markread\+archive/);
+  assert.deepEqual(await chain("/markread && /archive next", () => m.open(1)), ["markread 3"]);
+  assert.match(allNotes(m, 1), /\/archive next wasn't done: you're in another conversation/);
+  works = false;
+  assert.deepEqual(await chain("/markread && /archive next"), ["markread 3"]);
+  assert.match(allNotes(m, 3), /No mailbox[^]*So \/archive next wasn't done/);
+  works = true;
+  for (const no of ["/reply hi && /archive next", "/next && /markread", "/markread && /nothing"]) assert.deepEqual(await chain(no), [], no);
+  assert.deepEqual([leavesTooEarly("/next && /markread"), leavesTooEarly("/markread && /archive next")], ["/next", undefined]);
   // An older server has none to keep, but the usual ones work
   m.handleServer(hello);
   assert.equal(press(1, "F1"), "/help");
@@ -1379,6 +1417,7 @@ test("a connector's channel: its commands only where they work, who gets what's 
   const m = new ChatModel({ api, send: (x) => (sent.push(x), true), notify: (t) => notes.push(t), localFiles: true, clipboard: false });
   const commands = [
     { name: "reply", where: "thread", sends: true, example: "Thanks!", hint: "answer the sender" },
+    { name: "forward", where: "thread", sends: true, addressed: true, example: "tom@acme.com hi", hint: "pass it on" },
     { name: "trash", where: "thread", confirm: true, hint: "throw it away" },
     { name: "assign", where: "thread", example: "@mary", hint: "who takes care of it" },
     { name: "compose", where: "channel", sends: true, example: "jane@acme.com hi", hint: "write to someone" },
@@ -1407,6 +1446,8 @@ test("a connector's channel: its commands only where they work, who gets what's 
   await tick();
   assert.deepEqual(m.aim("/reply on its way"), { text: "→ Jane, Tom", out: true });
   assert.deepEqual(m.aim("hm"), { text: "Only people here see this. /reply answers Jane, Tom", out: false });
+  // Who's typed, not who the thread is with
+  assert.deepEqual(["/forward", "/forward tom@acme.com", "/forward tom@acme.com, al@x.com look at jane@x.com"].map((t) => m.aim(t)!.text), ["→ the addresses you type first", "→ tom@acme.com", "→ tom@acme.com, al@x.com"]);
   assert.equal(m.aim(""), null);
   assert.deepEqual(m.suggest("/assign @").items.map((i) => i.insert), ["@mary ", "@bryan "]);
   await m.submit("/reply on its  way");

@@ -42,6 +42,13 @@ export interface Outgoing {
   /** The email it answers (Mail.key). */
   key?: unknown;
 }
+export interface Forward {
+  to: Person[];
+  /** Above the email. */
+  text: string;
+  /** The email it's about (Mail.key). */
+  key: unknown;
+}
 export interface Sent {
   ref: string;
   thread: string;
@@ -60,6 +67,8 @@ export interface Mailbox {
   older(since: Date): AsyncGenerator<Mail | null>;
   /** `known` is called with the new email's id before it's sent: then it isn't news. */
   send(m: Outgoing, known: (ref: string) => void): Promise<Sent>;
+  /** With its attachments, as it was. It stays part of the conversation, so answers to it come in there too. */
+  forward(m: Forward, known: (ref: string) => void): Promise<Sent>;
   /** Moves a conversation's emails out of the inbox. How many there were. */
   move(thread: string, refs: string[], to: Place): Promise<number>;
   /** Marks what's in the inbox of a conversation as read, or its latest email as unread. How many there were. */
@@ -101,6 +110,17 @@ export const isAnswer = (subject: string): boolean => new RegExp(`^\\s*(${RE})\\
 const isForward = (subject: string): boolean => new RegExp(`^\\s*(${FORWARD})\\s*:`, "i").test(subject);
 /** A thread's title: the subject without "Re:". */
 export const titleOf = (subject: string): string => subject.replace(PREFIX, "").replace(/\s+/g, " ").trim() || "(no subject)";
+export const fwdSubject = (subject: string): string => (isForward(subject) ? subject : `Fwd: ${subject}`.trim());
+export const gone = (): Error => new Error("That email isn't in the mailbox anymore");
+
+const asHtml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\r?\n/g, "<br>\n");
+/** Text above an email's HTML, which is a page of its own. */
+export function onTop(text: string, html: string): string {
+  const top = text ? `<div>${asHtml(text)}</div><br>\n` : "";
+  const body = /<body\b[^>]*>/i.exec(html);
+  return body ? html.slice(0, body.index + body[0].length) + top + html.slice(body.index + body[0].length) : top + html;
+}
+
 export const reSubject = (subject: string): string => (/^\s*re\s*:/i.test(subject) ? subject : `Re: ${subject}`.trim());
 
 /**
@@ -138,6 +158,22 @@ export function newText(text: string, subject: string, answers: boolean): string
 }
 
 const ADDRESS = /^[^\s@<>",;:()[\]\\]+@[^\s@<>",;:()[\]\\]+\.[^\s@<>",;:()[\]\\.]+$/;
+const FIRST = /^((?:[^\s,|]+\s*,\s*)*[^\s,|]+)/;
+/** "jane@acme.com, tom@acme.com" */
+export function parseAddresses(typed: string, usage: string): Person[] {
+  const all = typed.split(/[\s,;]+/).map((a) => a.replace(/^<|>$/g, "")).filter(Boolean);
+  const wrong = all.find((a) => !ADDRESS.test(a));
+  if (wrong || !all.length) throw new Error(wrong ? `“${wrong}” isn't an email address. ${usage}` : usage);
+  return distinct(all.map((address) => ({ name: "", address })));
+}
+
+/** "jane@acme.com, tom@acme.com Text" */
+export function parseForward(typed: string): { to: Person[]; text: string } {
+  const usage = "Write it like this: /forward tom@acme.com Can you check this?";
+  const first = FIRST.exec(typed.trim())?.[1] ?? "";
+  return { to: parseAddresses(first, usage), text: typed.trim().slice(first.length).trim() };
+}
+
 /** "jane@acme.com, tom@acme.com Subject | Text", or the text on the lines below. */
 export function parseCompose(typed: string): { to: Person[]; subject: string; text: string } {
   const usage = "Write it like this: /compose jane@acme.com Subject | Your text";

@@ -2,9 +2,9 @@
 import { randomUUID } from "node:crypto";
 import { ImapFlow, type ListResponse } from "imapflow";
 import { type AddressObject, simpleParser } from "mailparser";
-import nodemailer from "nodemailer";
+import nodemailer, { type SendMailOptions as MailOptions } from "nodemailer";
 import MailComposer from "nodemailer/lib/mail-composer/index.js";
-import { fitting, type Mail, type Mailbox, newText, type Outgoing, type Person, type Place, Refused, type Sent, unsure } from "./mail.js";
+import { fitting, type Forward, fwdSubject, gone, type Mail, type Mailbox, newText, onTop, type Outgoing, type Person, type Place, Refused, type Sent, unsure, who } from "./mail.js";
 
 export interface ImapOptions {
   address: string;
@@ -256,7 +256,56 @@ export class ImapMailbox implements Mailbox {
     });
   }
 
+  /** An email as it is in the mailbox, wherever it was moved to since. */
+  private async source(id: string): Promise<{ source: Buffer; at?: Date } | null> {
+    await this.connect();
+    const usual = ["INBOX", this.sentFolder(), this.folder("\\All", /^all mail$/i), this.folder(...PLACES.archive), this.folder(...PLACES.trash)];
+    const all = new Set([...usual.filter((p) => p !== undefined), ...this.folders.filter((f) => !f.flags.has("\\Noselect") && !f.flags.has("\\NonExistent")).map((f) => f.path)]);
+    for (const path of all) {
+      const found = await this.inFolder(path, async (client) => {
+        const uid = ((await client.search({ header: { "message-id": id } }, { uid: true })) || []).at(-1);
+        if (uid === undefined) return null;
+        const about = await client.fetchOne(String(uid), { uid: true, size: true }, { uid: true });
+        if (about && (about.size ?? 0) > MAX_SOURCE) throw new Error("That email is too large to forward from here. Do it in the mailbox");
+        const m = await client.fetchOne(String(uid), { uid: true, internalDate: true, source: true }, { uid: true });
+        return m && m.source ? { source: m.source, ...(m.internalDate ? { at: new Date(m.internalDate) } : {}) } : null;
+      });
+      if (found) return found;
+    }
+    return null;
+  }
+
+  async forward(m: Forward, known: (ref: string) => void): Promise<Sent> {
+    const key = m.key as Key;
+    const found = await this.source(key.id);
+    if (!found) throw gone();
+    const p = await simpleParser(found.source, { ...PARSE, keepCidLinks: true }); // its pictures stay where they are in the text
+    const subject = p.subject?.trim() ?? "";
+    const date = p.date ?? found.at;
+    const about = [
+      "---------- Forwarded message ---------",
+      `From: ${who(people(p.from))}`,
+      ...(date ? [`Date: ${date.toUTCString()}`] : []),
+      `Subject: ${subject}`,
+      `To: ${who(people(p.to))}`,
+      ...(people(p.cc).length ? [`Cc: ${who(people(p.cc))}`] : []),
+    ].join("\n");
+    const top = `${m.text ? `${m.text}\n\n` : ""}${about}\n`;
+    return this.deliver(
+      { to: m.to, cc: [], subject: fwdSubject(subject), text: `${top}\n${p.text ?? ""}`, key },
+      known,
+      {
+        ...(p.html ? { html: onTop(top, p.html) } : {}),
+        attachments: p.attachments.map((a, i) => ({ filename: a.filename || `file-${i + 1}${a.contentType === "message/rfc822" ? ".eml" : ""}`, content: a.content, contentType: a.contentType, ...(a.cid ? { cid: a.cid } : {}), ...(a.related ? { contentDisposition: "inline" as const } : {}) })),
+      },
+    );
+  }
+
   async send(m: Outgoing, known: (ref: string) => void): Promise<Sent> {
+    return this.deliver(m, known, m.file ? { attachments: [{ filename: m.file.name, content: m.file.content }] } : {});
+  }
+
+  private async deliver(m: Outgoing, known: (ref: string) => void, more: Pick<MailOptions, "html" | "attachments">): Promise<Sent> {
     const key = m.key as Key | undefined;
     const ref = `${randomUUID()}@${this.o.address.split("@")[1]}`;
     const refs = key ? [...key.refs.filter((r) => r !== key.id), key.id] : [];
@@ -268,7 +317,7 @@ export class ImapMailbox implements Mailbox {
       text: m.text,
       messageId: `<${ref}>`,
       ...(key ? { inReplyTo: `<${key.id}>`, references: refs.map((r) => `<${r}>`) } : {}),
-      ...(m.file ? { attachments: [{ filename: m.file.name, content: m.file.content }] } : {}),
+      ...more,
     });
     const raw = await mail.compile().build();
     known(ref);

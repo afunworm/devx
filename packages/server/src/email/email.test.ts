@@ -9,7 +9,7 @@ import { describe } from "./describe.js";
 import { call, connect, start } from "../testkit.js";
 import { emailConnector } from "./connector.js";
 import { parseMail } from "./imap.js";
-import { newText, parseCompose, reSubject, titleOf, who } from "./mail.js";
+import { fwdSubject, newText, onTop, parseCompose, parseForward, reSubject, titleOf, who } from "./mail.js";
 
 const until = async (what: string, ok: () => unknown, ms = 10_000) => {
   for (const end = Date.now() + ms; !(await ok()); ) {
@@ -67,6 +67,15 @@ test("/compose: who, subject and text", () => {
   assert.deepEqual(parseCompose("jane@acme.com Your order | It's on its way | really"), { to: [{ name: "", address: "jane@acme.com" }], subject: "Your order", text: "It's on its way | really" });
   assert.deepEqual(parseCompose("a@x.com, b@x.com,A@x.com Hi there\nLine 1\nLine 2"), { to: [{ name: "", address: "a@x.com" }, { name: "", address: "b@x.com" }], subject: "Hi there", text: "Line 1\nLine 2" });
   for (const bad of ["", "jane@acme.com", "jane@acme.com Subject", "jane Subject | text", "jane@acme.com,tom Subject | text", "jane@acme.com | text"]) assert.throws(() => parseCompose(bad), /Write it like this/, bad);
+});
+
+test("/forward: who and the text, above an email that stays as it is", () => {
+  assert.deepEqual(parseForward("tom@x.com, al@x.com Can you, please"), { to: [{ name: "", address: "tom@x.com" }, { name: "", address: "al@x.com" }], text: "Can you, please" });
+  assert.deepEqual(parseForward(" tom@x.com "), { to: [{ name: "", address: "tom@x.com" }], text: "" });
+  for (const bad of ["", "Tom look", "tom@x.com, look"]) assert.throws(() => parseForward(bad), /Write it like this: \/forward/, bad);
+  assert.deepEqual([fwdSubject("Order"), fwdSubject("FW: Order"), fwdSubject("Re: Order")], ["Fwd: Order", "FW: Order", "Fwd: Re: Order"]);
+  assert.equal(onTop("a <b>\nc", '<html><body class="x"><p>$&</p></body></html>'), '<html><body class="x"><div>a &lt;b&gt;<br>\nc</div><br>\n<p>$&</p></body></html>');
+  assert.equal(onTop("", "<p>x</p>"), "<p>x</p>");
 });
 
 test("an email as it's written: conversation, people, files", async () => {
@@ -238,6 +247,7 @@ async function fakeGraph() {
       if (!mail) return answer(404, { error: { message: "not found" } });
       const rest = p.slice(`/messages/${mail.id}`.length);
       if (rest === "/createReply") return answer(201, add({ conversationId: mail.conversationId, subject: `Re: ${mail.subject}`, folder: "drafts", isDraft: true, toRecipients: [person("somebody-else@x.com")] }));
+      if (rest === "/createForward") return answer(201, add({ conversationId: mail.conversationId, subject: `FW: ${mail.subject}`, folder: "drafts", isDraft: true, toRecipients: [], files: [...mail.files], body: { content: String(req.headers.prefer).includes('"html"') ? `<html><body><p>${mail.body.content}</p></body></html>` : "not html" } }));
       if (rest === "" && req.method === "GET") return answer(200, { ...mail, files: undefined });
       if (rest === "" && req.method === "PATCH") return Object.assign(mail, body), answer(200, {});
       if (rest === "" && req.method === "DELETE") return mails.splice(mails.indexOf(mail), 1), answer(204);
@@ -316,7 +326,7 @@ test("Microsoft 365: in, out, files, trash, and what's wrong", async () => {
     s.store.addMember(t!.id, s.mary); // only now: the channel has one line for it all, also while nobody is in the thread
     assert.deepEqual(s.bodies(id).filter((b) => b.includes("↳")).map((b) => b.replace(/^.*?↳/, "↳")), ["↳ Order: Where is it? [cid:shot]  📎 1"]);
     assert.match(s.bodies(t!.id).join("\n"), /^Jane ⇄: Where is it\?\n\[cid:shot\]\nJane ⇄: 📎 shot\.png/);
-    assert.deepEqual(s.store.getConversation(t!.id, s.mary)!.connector!.to, { "": "Jane <jane@x.com>", replyall: "Jane <jane@x.com>, Tom <tom@x.com>, cc@x.com" });
+    assert.deepEqual(s.store.getConversation(t!.id, s.mary)!.connector!.to, { "": "Jane <jane@x.com>", forward: "the addresses you type first", replyall: "Jane <jane@x.com>, Tom <tom@x.com>, cc@x.com" });
 
     const { at, ...above } = s.store.history(t!.id).messages.find((m) => m.kind === "text")!.outside!.details!;
     assert.deepEqual(above, { title: "Order", to: "support@acme.com, Tom <tom@x.com>", cc: "SUPPORT@acme.com, cc@x.com" });
@@ -335,12 +345,44 @@ test("Microsoft 365: in, out, files, trash, and what's wrong", async () => {
     sent = g.mails.at(-1)!;
     assert.deepEqual([sent.toRecipients.length, sent.ccRecipients.length], [2, 1]);
 
+    // Forwarded: the email that came in, not our answers to it, with its files. Replies still go to Jane
+    await s.run(t!.id, "forward", "boss@acme.com What do <you> think?");
+    await until("it to be forwarded", () => s.outs(t!.id)[2]?.state === "sent");
+    assert.equal(s.outs(t!.id)[2]!.to, "boss@acme.com");
+    sent = g.mails.at(-1)!;
+    assert.deepEqual([sent.folder, sent.subject, sent.toRecipients, sent.ccRecipients, sent.files.length], ["sentitems", "FW: Order", [{ emailAddress: { address: "boss@acme.com" } }], [], 2]);
+    assert.match(sent.body.content, /^<html><body><div>What do &lt;you&gt; think\?<br>\n<br>\nRegards, mary<br>\nAcme<\/div><br>\n<p>Where is it\?/);
+    await s.run(t!.id, "forward", "boss What do you think?");
+    await until("the wrong address", () => s.outs(t!.id)[3]?.state === "failed");
+
+    // Who gets the replies: for both commands, until the next email
+    const to = () => s.store.getConversation(t!.id, s.mary)!.connector!.to!;
+    const first2 = { ...to() };
+    const change = async (text: string) => (await s.run(t!.id, "recipients", text)) as { status: number; body: any };
+    assert.match((await change("")).body.text, /\/reply goes to Jane <jane@x\.com>\n\/replyall goes to Jane <jane@x\.com>, Tom <tom@x\.com>, Cc: cc@x\.com[^]*\/recipients add/);
+    assert.equal((await change("add new@x.com")).status, 200);
+    assert.equal((await change("cc TOM@x.com")).status, 200);
+    assert.deepEqual([to()[""], to().replyall], ["Jane <jane@x.com>, new@x.com, Tom <tom@x.com>", "Jane <jane@x.com>, new@x.com, cc@x.com, Tom <tom@x.com>"]);
+    assert.equal((await change("remove jane@x.com")).status, 200);
+    for (const [bad, why] of [["remove new@x.com", /would go to nobody/], ["remove who@x.com", /doesn't get the replies/], ["add support@acme.com", /is this mailbox/], ["add Tom", /isn't an email address/], ["hello", /Write it like this/]] as const) assert.match(JSON.stringify((await change(bad)).body), why);
+    await s.run(t!.id, "reply", "To the new ones");
+    await until("that one", () => s.outs(t!.id)[4]?.state === "sent");
+    sent = g.mails.at(-1)!;
+    const list = (x: object[]) => x.map((p: any) => p.emailAddress.address);
+    assert.deepEqual([list(sent.toRecipients), list(sent.ccRecipients)], [["new@x.com"], ["tom@x.com"]]);
+    assert.equal((await change("set only@x.com")).status, 200);
+    assert.deepEqual([to()[""], to().replyall], ["only@x.com", "only@x.com"]);
+    assert.equal((await change("reset")).status, 200);
+    assert.deepEqual(to(), first2);
+    assert.match(s.store.history(t!.id).messages.map((x) => x.body).join("\n"), /mary added new@x\.com to the replies\nmary added Tom <tom@x\.com> to the replies, as Cc\nmary took Jane/);
+    const outs = s.outs(t!.id).length;
+
     // Files: a small one with the draft, a large one in pieces and without the token
     for (const [name, size] of [["small.txt", 10], ["large.bin", 900_000]] as const) {
       await fetch(`${s.base}/upload?conversation=${t!.id}&name=${name}`, { method: "POST", headers: { authorization: `Bearer ${s.marys}` }, body: Buffer.alloc(size) });
       await s.run(t!.id, "replyfile");
     }
-    await until("the files", () => s.outs(t!.id).filter((o) => o.state === "sent").length === 4);
+    await until("the files", () => s.outs(t!.id).slice(outs).filter((o) => o.state === "sent").length === 2);
     assert.ok(g.mails.some((m) => m.folder === "sentitems" && m.files[0]?.name === "small.txt" && m.files[0].content.length === 10));
 
     // Someone answers from Outlook: shown as sent from there. Ours aren't shown twice
@@ -543,9 +585,28 @@ test("IMAP and SMTP, with a real mail server", { skip: mailHost ? false : "needs
     const withFile = await got(start + 2);
     assert.deepEqual([withFile.files[0]?.name, String(await withFile.files[0]?.content()), withFile.answers.length], ["offer.txt", "10%", 2]);
 
+    // Forwarded, here to Jane too: what came in, although it was answered since, with its picture where it was
+    await jane.sendMail({ from: "Jane <jane@x.com>", to: "support@acme.com", subject: "Photo", text: "Look", html: '<html><body><b>Look</b><img src="cid:pic"></body></html>', attachments: [{ filename: "pic.png", content: Buffer.alloc(20_000, 1), cid: "pic" }, { filename: "bill.txt", content: "5 $" }] });
+    await until("the photo", () => s.threads(id).some((x) => x.name === "Photo" && s.bodies(x.id).length === 3));
+    const photo = s.threads(id).find((x) => x.name === "Photo")!.id;
+    s.store.addMember(photo, s.mary);
+    await s.run(photo, "reply", "Nice");
+    await until("the answer", () => s.outs(photo)[0]?.state === "sent");
+    await s.run(photo, "forward", "jane@x.com See <below>");
+    await until("it to be forwarded", () => s.outs(photo)[1] && s.outs(photo)[1]!.state !== "sending");
+    assert.deepEqual(s.outs(photo)[1], { to: "jane@x.com", state: "sent" });
+    const passed = await got(start + 4);
+    assert.equal(passed.subject, "Fwd: Photo");
+    assert.match(passed.text, /^See <below>[^]*Forwarded message[^]*From: Jane <jane@x\.com>[^]*Subject: Photo[^]*Look/);
+    assert.deepEqual([passed.files.map((f) => f.name).sort(), (await passed.files.find((f) => f.name === "bill.txt")!.content()).toString()], [["bill.txt", "pic.png"], "5 $"]);
+    const raw = String(((await (async () => { const lock = await box.getMailboxLock("INBOX"); try { return await box.fetchOne("*", { source: true }); } finally { lock.release(); } })()) as { source: Buffer }).source);
+    assert.match(raw, /src=3D"cid:pic"|src="cid:pic"/);
+    assert.match(raw, /Content-I[dD]: <pic>/);
+    assert.equal((await s.run(photo, "trash")).status, 200);
+
     const composed = await s.run(id, "compose", "jane@x.com Hello | New one");
     assert.equal(s.store.history(composed.body.open).messages[0]!.body, "New one");
-    assert.equal((await got(start + 3)).subject, "Hello");
+    assert.equal((await got(start + 5)).subject, "Hello");
 
     // Off while one comes in and one is sent
     await c.stop();
@@ -554,11 +615,11 @@ test("IMAP and SMTP, with a real mail server", { skip: mailHost ? false : "needs
     c = make();
     await c.start();
     await until("both", () => s.threads(id).some((x) => x.name === "While you were away") && s.outs(t.id)[2]?.state === "sent");
-    assert.equal((await got(start + 4)).text, "later");
+    assert.equal((await got(start + 6)).text, "later");
 
     assert.equal((await s.run(t.id, "trash")).status, 200);
     const count = async (f: string) => ((await own.status(f, { messages: true })) as { messages: number }).messages;
-    assert.deepEqual([await count("Trash"), await count("Sent")], [2, 4]);
+    assert.deepEqual([await count("Trash"), await count("Sent")], [3, 6]);
     assert.equal(s.store.isArchived(t.id), true);
   } finally {
     await c.stop();

@@ -60,6 +60,8 @@ export const ConnectorCommandSchema = z.object({
   where: z.string(),
   /** Its text leaves the chat. */
   sends: z.boolean().optional(),
+  /** Its text starts with the addresses of who gets it, so that's what to show, not who the thread is with. */
+  addressed: z.boolean().optional(),
   /** Ask first. */
   confirm: z.boolean().optional(),
   /** It takes the last file its user uploaded in the thread. */
@@ -70,6 +72,15 @@ export const ConnectorCommandSchema = z.object({
   key: z.string().optional(),
 });
 export type ConnectorCommand = z.infer<typeof ConnectorCommandSchema>;
+
+/** Who a command with `addressed` goes to: "jane@acme.com, tom@acme.com Text". Empty: no address yet. */
+export const typedAddresses = (text: string): string =>
+  (/^\s*((?:[^\s,|]+\s*,\s*)*[^\s,|]+)/.exec(text)?.[1] ?? "")
+    .split(",")
+    .map((a) => a.trim())
+    .filter((a) => /^[^@]+@[^@]+$/.test(a))
+    .join(", ");
+export const NO_ADDRESS = "the addresses you type first";
 
 export const ConversationSchema = z.object({
   id: z.number().int(),

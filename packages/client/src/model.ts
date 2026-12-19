@@ -1,12 +1,12 @@
 // Chat state and commands, independent of the UI (the Ink app renders it; tests drive it directly).
 import { Panel, type PanelSpec } from "./panel.js";
 import { chatPanel, connectorPanel, connectorState, keysPanel, notifyPanel, pluginPanel, rootPanel, serverPanel, serversPanel, themePanel, type PanelHost } from "./panels.js";
-import { pressed } from "./keys.js";
+import { chainOf, leavesTooEarly, pressed } from "./keys.js";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { keyNames, type KeyMap, type KeyName } from "@devx/protocol";
+import { keyNames, type KeyMap, type KeyName, NO_ADDRESS, typedAddresses } from "@devx/protocol";
 import type { DetailKind, DetailRow } from "@devx/protocol";
 import {
   schemeOf,
@@ -521,19 +521,42 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
       const command = here ?? mine ?? suggested[key]?.command;
       if (!command || command === "off") return [];
       const from = here ? `yours, only in ${this.label(home)}` : mine ? "yours" : `from ${suggested[key]!.by}`;
-      return [{ key, command, from, works: !!this.pressed(command) && !(command === "/archive next" && !this.connector?.thread) }];
+      return [{ key, command, from, works: !!this.pressed(command) && !(chainOf(command).includes("/archive next") && !this.connector?.thread) }];
     });
   }
 
   /** To show where you type: "F6 markread". What's for here comes first. */
   keyHints(): { key: KeyName; label: string }[] {
     const some = this.keysHere().filter((k) => k.works && !(k.key === "F1" && k.command === "/help") && !/^\/servers (next|all)$/.test(k.command)); // the screen has these by itself
-    return [...some.filter((k) => k.from !== "yours"), ...some.filter((k) => k.from === "yours")].map((k) => ({ key: k.key, label: cutTo(k.command.slice(1), 16) }));
+    return [...some.filter((k) => k.from !== "yours"), ...some.filter((k) => k.from === "yours")].map((k) => ({ key: k.key, label: cutTo(chainOf(k.command).length > 1 ? chainOf(k.command).map((c) => c.slice(1).split(" ")[0]).join("+") : k.command.slice(1), 16) }));
   }
 
   private pressed(command: string): "run" | "type" | null {
-    return pressed(command, { isAdmin: this.isAdmin, here: this.hereCommands(), plugins: this.plugins });
+    const each = chainOf(command).map((c) => pressed(c, { isAdmin: this.isAdmin, here: this.hereCommands(), plugins: this.plugins }));
+    return each.length === 1 ? each[0]! : each.every((x) => x === "run") && !leavesTooEarly(command) ? "run" : null;
   }
+
+  /** Several commands on one key. It ends with the first one that doesn't work, asks something, or finds the person elsewhere. */
+  private async runChain(commands: string[]): Promise<void> {
+    if (this.chaining) return;
+    this.chaining = true;
+    const at = this.current;
+    try {
+      for (const [i, command] of commands.entries()) {
+        const errors = this.errorsSaid;
+        await this.submit(command);
+        const next = commands[i + 1];
+        if (!next) return;
+        if (this.errorsSaid !== errors) return this.say(`So ${next} wasn't done.`, "error", at ?? undefined);
+        if (this.connectorAsk || this.asking || this.panel) return;
+        if (this.current !== at) return this.say(`${next} wasn't done: you're in another conversation now.`, "error");
+      }
+    } finally {
+      this.chaining = false;
+    }
+  }
+  private chaining = false;
+  private errorsSaid = 0;
 
   /** A function key. `draft`: what's in the input, which stays there. `run`: as if it had been typed and sent. */
   pressKey(key: KeyName, draft: string, run: (command: string) => void): void {
@@ -543,9 +566,10 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
       this.closePage();
       this.say(text, "error");
     };
+    const chain = chainOf(k.command);
     const how = this.pressed(k.command);
-    if (!how) return refuse(`${key} is ${k.command}, which doesn't work here. Change it: /keys configure ${key}`);
-    if (how === "run") return run(k.command);
+    if (!how) return refuse(`${key} is ${k.command}, which doesn't work here.${chain.length > 1 ? " Of several, each has to work with only the key: nothing that needs more text or goes to someone outside." : ""} Change it: /keys configure ${key}`);
+    if (how === "run") return chain.length > 1 ? void this.runChain(chain) : run(k.command);
     // It needs more text, or goes to someone outside: only Enter does that
     const text = draft.trim();
     if (text.startsWith("/")) return refuse(`There's a command in the input already. Send it or clear it first, then ${key}.`);
@@ -815,7 +839,8 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     const typed = /^\/([a-z0-9]+)(\s|$)/i.exec(text)?.[1]!.toLowerCase();
     if (typed) {
       const c = this.hereCommands().find((x) => x.name === typed && x.sends);
-      return c ? { text: `→ ${this.recipients(c)}`, out: true } : null;
+      if (!c) return null;
+      return { text: `→ ${c.addressed ? typedAddresses(text.replace(/^\/\S+/, "")) || NO_ADDRESS : this.recipients(c)}`, out: true };
     }
     if (!k.thread || (text.startsWith("/") && !text.startsWith("//"))) return null;
     const answer = this.hereCommands().find((c) => c.sends && c.where === "thread" && c.example);
@@ -1156,6 +1181,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
   // ------------------------------------------------------------------ notices
 
   say(text: string, tone: Notice["tone"] = "info", conversationId = this.current ?? -1, sticky = false, links?: string[]): void {
+    if (tone === "error") this.errorsSaid++;
     const list = this.messages.get(conversationId) ?? [];
     // Before the messages have loaded: after the newest one the server told us about, not above them all.
     const afterId = list.at(-1)?.id ?? this.conversation(conversationId)?.lastMessageId ?? 0;

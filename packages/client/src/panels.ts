@@ -1,6 +1,7 @@
 // What's in the settings panels: yours, a conversation's, the server's, a plugin's and a connector's.
 import { botModes, KEY_COMMAND, keyNames, notifyLevels, serverSettings, type BotMode, type ClientMessage, type ConnectorChannel, type Conversation, type KeyMap, type KeyName, type NotifyLevel, type PluginAccess, type PluginInfo, type SavedTheme, type ServerSetting, type Theme } from "@devx/protocol";
 import type { Api } from "./api.js";
+import { leavesTooEarly } from "./keys.js";
 import type { Field, PanelRow, PanelSpec } from "./panel.js";
 import { changeTheme, COLORS } from "./themes.js";
 
@@ -99,7 +100,9 @@ export function notifyPanel(h: PanelHost): PanelSpec {
 
 /** "markread" is enough. */
 function keyCommand(typed: string): string {
-  const c = /^off$/i.test(typed) ? "off" : typed.startsWith("/") ? typed : `/${typed}`;
+  const c = /^off$/i.test(typed) ? "off" : typed.split(/\s*&&\s*/).map((x) => (x.startsWith("/") ? x : `/${x}`)).join(" && ");
+  const early = leavesTooEarly(c);
+  if (early) throw new Error(`${early} goes to another conversation, so it has to be the last one`);
   if (!KEY_COMMAND.test(c)) throw new Error(`“${typed.slice(0, 40)}” isn't a command. A key takes one like /next, or: off`);
   return c;
 }
@@ -126,7 +129,7 @@ export function keysPanel(h: PanelHost): PanelSpec {
       { heading: "Everywhere" },
       ...fields(
         "all",
-        (key) => `the command that ${key} runs in every conversation. ${SERVER_KEYS[key] ? `With several servers it ${SERVER_KEYS[key]}, unless you put something else here` : "One that needs more text, or goes to someone outside, is only typed for you"}`,
+        (key) => `the command that ${key} runs in every conversation. ${SERVER_KEYS[key] ? `With several servers it ${SERVER_KEYS[key]}, unless you put something else here` : "Several, one after the other: /markread && /archive next. One that needs more text, or goes to someone outside, is only typed for you"}`,
         (key) => (suggested[key]?.everywhere ? suggested[key].command : undefined),
       ).flatMap((row, i) => (keyNames[i] === "F12" ? [F11, row] : [row])),
       ...(home

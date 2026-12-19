@@ -146,6 +146,8 @@ export interface Command<State = unknown> {
   where: "channel" | "thread";
   /** The text goes to someone outside. */
   sends?: boolean;
+  /** With `sends`: the text starts with who gets it, like "tom@acme.com, jane@acme.com Text". People see those while they type. */
+  addressed?: boolean;
   confirm?: boolean;
   /** It sends the last file its user uploaded in the thread. */
   file?: boolean;

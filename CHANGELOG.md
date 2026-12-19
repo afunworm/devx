@@ -2,6 +2,12 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.8.0 (2026-12-19)
+
+- **Email: `/forward tom@acme.com Can you check this?`** passes on the last email that came in, as it was, with its attachments. The line at the bottom shows who gets it.
+- **Email: `/recipients`** shows who gets your replies, and changes it: `/recipients add tom@acme.com`, `cc`, `remove`, `set` (only them), `reset`. It's for `/reply` and `/replyall`, until the next email comes in.
+- **Several commands on one key:** `/markread && /archive next` in `/keys configure` does one after the other. If one doesn't work, the rest isn't done.
+
 ## 1.7.3 (2026-12-19)
 
 - **Which client you have, and where it came from:** the line at the bottom shows it on the right, like `v1.7.3 from devx.internal`. `/servers` says it too, with the version of each server, and so does `/servers info`.

@@ -233,7 +233,7 @@ Lists and help open on their own screen. You can type below it, and it stays unt
 | `/channels clear #name` | admins: delete everything in a channel, for everyone: messages, files and threads. Nothing stays in their place. It says how much that is and asks first; there's no undo |
 | `/settings` | a panel with everything you can change: theme, notifications, this channel; for admins also the server, connectors and plugins. ↑↓ move, Space or ←→ choose, Enter types, Ctrl+S saves all of it, Tab shows how to set it up, Esc goes back |
 | `/channels info [#name]`, `/groups`, `/threads`, `/users`, `/bots`, `/servers info [name]` | all there is to know about one: people, messages, files, bots, dates, for servers also version, SSH fingerprint and uploads. Without a name: the open one. Admins also: `/plugins info name`, `/connectors info [name]`, and more about people and servers |
-| `/keys configure`, `/keys` | what F1 to F12 do (not F11, which terminals take themselves): any command, everywhere or only in one channel. Kept on the server with your account. F1 is help; in channels with a connector F4 is `/next` and F8 `/archive next`, and with email F6 `/markread`. With several servers F10 is `/servers next` and F12 `/servers all`. `off` turns one off. In the web app they're also buttons |
+| `/keys configure`, `/keys` | what F1 to F12 do (not F11, which terminals take themselves): any command, everywhere or only in one channel. Kept on the server with your account. F1 is help; in channels with a connector F4 is `/next` and F8 `/archive next`, and with email F6 `/markread`. With several servers F10 is `/servers next` and F12 `/servers all`. `off` turns one off. Several on one key: `/markread && /archive next` does one after the other, and stops if one doesn't work. In the web app they're also buttons |
 | `/channels set`, `/groups set` | the same for the open one only: notifications, topic, what bots read, how replies to people outside work. Admins, directly: `/channels set bots all\|mentions\|auto`, `/channels set replies direct\|command` |
 | `/post` | share the last plugin answer you got here with everyone in the conversation |
 | `/open`, `/open 3`, `/open name` | open a conversation that came in from outside (see [Connectors](#connectors)), or a thread by name. The numbers show while you type it: next to the messages, or as a list if you're in a thread |
@@ -356,6 +356,8 @@ assigned to you.
 | `/next` | the next one you haven't read: pinned ones first, then the newest. Skips what's answered, archived or assigned to someone else |
 | `/reply text`, `/replyall text` | answer the sender, or everyone. The line at the bottom shows the addresses |
 | `/upload`, then `/replyfile text` | answer with the file you uploaded last in this thread |
+| `/forward tom@acme.com Text` | pass on the last email that came in, as it was, with its attachments. Text is optional, more addresses with commas. An answer to it comes into the same thread, and `/reply` then goes to who wrote it |
+| `/recipients` | who gets the replies. `/recipients add\|cc\|remove tom@acme.com` changes it for `/reply` and `/replyall`, `set` makes it only them, `reset` undoes it. Until the next email comes in: then it's from that one |
 | `/compose jane@acme.com Subject \| Text` | a new email, in the channel. More addresses with commas |
 | `/assign @mary`, `/pin`, `/unpin` | only in the chat |
 | `/markread`, `/markunread` | in the mailbox: its emails as read, or the latest one as unread, for you here too |

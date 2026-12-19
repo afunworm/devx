@@ -1,7 +1,7 @@
 // Microsoft 365, with the Graph API: passwords don't work for IMAP there. It signs in as an app, not as a person.
 // Every request asks for immutable ids: the others change when an email is moved, or when a draft is sent.
 import { setTimeout as sleep } from "node:timers/promises";
-import { isAnswer, type Mail, type Mailbox, newText, type Outgoing, type Person, type Place, Refused, type Sent, unsure } from "./mail.js";
+import { type Forward, gone, isAnswer, type Mail, type Mailbox, newText, onTop, type Outgoing, type Person, type Place, Refused, type Sent, unsure } from "./mail.js";
 
 export interface GraphOptions {
   address: string;
@@ -115,7 +115,7 @@ export class GraphMailbox implements Mailbox {
   }
 
   /** `path`: below the mailbox, or a whole address from an earlier answer. */
-  private async request(method: string, path: string, body: unknown, ms: number): Promise<Response> {
+  private async request(method: string, path: string, body: unknown, ms: number, format = "text"): Promise<Response> {
     const url = path.startsWith("http") ? path : this.root + path;
     // The token must not go anywhere else.
     if (new URL(url).origin !== new URL(this.root).origin) throw new Error("Microsoft 365 answered with an address somewhere else");
@@ -127,7 +127,7 @@ export class GraphMailbox implements Mailbox {
           method,
           headers: {
             authorization: `Bearer ${token}`,
-            prefer: 'IdType="ImmutableId", outlook.body-content-type="text"',
+            prefer: `IdType="ImmutableId", outlook.body-content-type="${format}"`,
             ...(body === undefined ? {} : { "content-type": "application/json" }),
           },
           ...(body !== undefined ? { body: JSON.stringify(body) } : method === "POST" ? { body: "" } : {}), // that sends Content-Length: 0
@@ -152,8 +152,8 @@ export class GraphMailbox implements Mailbox {
   }
 
   /** Null: an answer without content. */
-  private async call<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
-    const text = await (await this.request(method, path, body, 60_000)).text();
+  private async call<T = unknown>(method: string, path: string, body?: unknown, format?: "html"): Promise<T> {
+    const text = await (await this.request(method, path, body, 60_000, format)).text();
     return (text ? JSON.parse(text) : null) as T;
   }
 
@@ -287,6 +287,26 @@ export class GraphMailbox implements Mailbox {
       await this.call("DELETE", path).catch(() => {});
       throw err;
     }
+    return this.sendDraft(draft, known);
+  }
+
+  async forward(m: Forward, known: (ref: string) => void): Promise<Sent> {
+    // Outlook puts the email and its attachments into the draft.
+    const draft = await this.call<GraphMail>("POST", `/messages/${encodeURIComponent((m.key as Key).id)}/createForward`, {}, "html").catch((err) => {
+      throw err instanceof GraphError && err.status === 404 ? gone() : err;
+    });
+    const path = `/messages/${encodeURIComponent(draft.id)}`;
+    try {
+      await this.call("PATCH", path, { toRecipients: recipients(m.to), ccRecipients: [], bccRecipients: [], ...(m.text ? { body: { contentType: "html", content: onTop(m.text, draft.body?.content ?? "") } } : {}) });
+    } catch (err) {
+      await this.call("DELETE", path).catch(() => {});
+      throw err;
+    }
+    return this.sendDraft(draft, known);
+  }
+
+  private async sendDraft(draft: GraphMail, known: (ref: string) => void): Promise<Sent> {
+    const path = `/messages/${encodeURIComponent(draft.id)}`;
     known(draft.id);
     this.see(draft.id);
     try {
