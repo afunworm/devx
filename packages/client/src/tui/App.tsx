@@ -1,0 +1,532 @@
+// The chat screen:
+// ╭─────────────────┬──────────────────────────────────╮
+// │ Conversations   │ #it — server stuff · 3 members   │
+// │ 1 # general (3) │ 10:02 mary  is the NVR back?     │
+// ├─────────────────┴──────────────────────────────────┤
+// │ > _                                                │
+// ╰────────────────────────────────────────────────────╯
+//  ● bryan@devx.internal · Ctrl+K switch · /help
+// With several servers, the sidebar has all of them, or the open one (F3), and the input says where you are.
+import React, { useEffect, useReducer, useRef, useState } from "react";
+import { Box, Text, useApp, useInput, useStdin, useStdout, useWindowSize } from "ink";
+import type { FileInfo, GifHit } from "@devx/protocol";
+import type { Hub, Session } from "../hub.js";
+import type { ResolvedImageMode } from "../images.js";
+import { downloadGiphy, gifName } from "../gif.js";
+import { openImage, pickGif } from "../viewer.js";
+import { LineInput } from "./LineInput.js";
+import { cutTo, displayWidth, lastRows } from "../format.js";
+import { buildItems } from "../items.js";
+import { people, write } from "../people.js";
+import { MessagePane, nameWidth, topScroll, windowItems, itemRows } from "./MessagePane.js";
+import { Sidebar, serverColor, type Choosing } from "./Sidebar.js";
+import { Page } from "./Page.js";
+import { Results } from "./Results.js";
+import { SignIn } from "./SignIn.js";
+import { Suggestions } from "./Suggestions.js";
+import { Switcher } from "./Switcher.js";
+import { Dim, Hint, ThemeContext, useTheme } from "./theme.js";
+
+const MAX_SUGGESTIONS = 6;
+/** Rows for what a bot is thinking. */
+const MAX_PROGRESS = 6;
+const AWAY_AFTER_MS = 5 * 60_000;
+
+/** F2 and F3, as different terminals send them. Ink knows them, but doesn't tell. */
+const F2 = new Set(["\x1bOQ", "\x1b[12~", "\x1b[[B", "\x1b[Q"]);
+const F3 = new Set(["\x1bOR", "\x1b[13~", "\x1b[[C", "\x1b[R"]);
+
+export function App({ hub, imageMode }: { hub: Hub; imageMode: ResolvedImageMode }) {
+  const { exit } = useApp();
+  const { internal_eventEmitter: keys } = useStdin() as unknown as { internal_eventEmitter: NodeJS.EventEmitter };
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const away = useRef(false);
+  const idleTimer = useRef<NodeJS.Timeout | null>(null);
+
+  useEffect(() => {
+    const onChange = () => rerender();
+    const onQuit = () => exit();
+    const onKey = (data: unknown) => {
+      if (F2.has(String(data))) hub.next();
+      else if (F3.has(String(data))) hub.toggleAll();
+    };
+    hub.on("change", onChange);
+    hub.on("quit", onQuit);
+    keys.on("input", onKey);
+    rerender(); // what changed before this was listening
+    return () => {
+      hub.off("change", onChange);
+      hub.off("quit", onQuit);
+      keys.off("input", onKey);
+    };
+  }, [hub]);
+
+  // Away after a while without keys.
+  const activity = () => {
+    if (away.current) {
+      away.current = false;
+      hub.setAway(false);
+    }
+    if (idleTimer.current) clearTimeout(idleTimer.current);
+    idleTimer.current = setTimeout(() => {
+      away.current = true;
+      hub.setAway(true);
+    }, AWAY_AFTER_MS);
+  };
+  useEffect(() => {
+    activity();
+    return () => {
+      if (idleTimer.current) clearTimeout(idleTimer.current);
+    };
+  }, []);
+  // Also keeps the keyboard on while one server's screen makes way for another's.
+  useInput(activity);
+
+  const theme = hub.colors;
+  const { active } = hub;
+  return (
+    <ThemeContext.Provider value={theme}>
+      {hub.signIn || !active?.chat ? <SigningIn hub={hub} /> : <Chat key={active.serverUrl} hub={hub} session={active} chat={active.chat} imageMode={imageMode} />}
+    </ThemeContext.Provider>
+  );
+}
+
+/** The sizes of the frame's parts. */
+function useLayout() {
+  const { columns, rows } = useWindowSize();
+  const width = Math.max(30, columns);
+  const height = Math.max(8, rows);
+  const showSidebar = width >= 60;
+  const sideW = showSidebar ? Math.min(28, Math.max(18, Math.floor(width * 0.25))) : 0;
+  return { columns, rows, width, height, showSidebar, sideW, mainW: width - 2 - sideW - (showSidebar ? 1 : 0) /* outer borders, gap */, bodyH: height - 1 /* status */ - 2 /* outer border */ - 2 /* input + its top border */ };
+}
+
+function Frame({ hub, choosing = null, input, status, children }: { hub: Hub; choosing?: Choosing | null; input: React.ReactNode; status: React.ReactNode; children: React.ReactNode }) {
+  const theme = useTheme();
+  const { width, height, showSidebar, sideW, mainW, bodyH } = useLayout();
+  return (
+    <Box flexDirection="column" width={width} height={height}>
+      <Box flexDirection="column" borderStyle="round" borderColor={theme.border} width={width} height={height - 1}>
+        <Box height={bodyH}>
+          {showSidebar ? <Sidebar hub={hub} width={sideW} height={bodyH} choosing={choosing} /> : null}
+          {showSidebar ? <Box width={1} /> : null}
+          <Box flexDirection="column" width={mainW} height={bodyH}>
+            {children}
+          </Box>
+        </Box>
+        <Box borderStyle="single" borderColor={theme.border} borderLeft={false} borderRight={false} borderBottom={false} height={2}>
+          {input}
+        </Box>
+      </Box>
+      <Box height={1}>
+        <Text wrap="truncate">{status}</Text>
+      </Box>
+    </Box>
+  );
+}
+
+/** "● work (3)  ○ home": every server, where there are several. */
+function Servers({ hub }: { hub: Hub }) {
+  const theme = useTheme();
+  return (
+    <>
+      {hub.sessions.map((s) => {
+        const st = s.chat?.model.conn.state;
+        const unread = hub.unread(s);
+        return (
+          <Text key={s.serverUrl}>
+            <Text color={st === "online" ? theme.ok : s.chat ? theme.warn : theme.error}> {st === "online" ? "●" : "○"}</Text>
+            <Text color={serverColor(theme, hub, s)} bold={s === hub.active}>{` ${s.name}`}</Text>
+            {unread ? <Text color={theme.unread}>{` (${unread})`}</Text> : null}
+          </Text>
+        );
+      })}
+    </>
+  );
+}
+
+function SigningIn({ hub }: { hub: Hub }) {
+  const theme = useTheme();
+  const flow = hub.signIn;
+  const { width, mainW, bodyH } = useLayout();
+  const [input, setInput] = useState("");
+  const step = flow?.step;
+  useEffect(() => setInput(""), [flow, step]); // a password mustn't stay for the next question
+  useInput((_ch, key) => {
+    if (key.escape && !input && !flow?.skip()) hub.cancelSignIn();
+  });
+  if (!flow) return null;
+  const { label, hidden, hint } = flow.prompt;
+  return (
+    <Frame
+      hub={hub}
+      input={
+        <>
+          <Text color={theme.accent} bold>{`${label} > `}</Text>
+          <LineInput
+            key={step}
+            value={input}
+            width={Math.max(10, width - 8 - label.length)}
+            mask={hidden}
+            placeholder={hint}
+            onChange={setInput}
+            onSubmit={(v) => {
+              setInput("");
+              void flow.submit(v);
+            }}
+          />
+        </>
+      }
+      status={
+        <>
+          {hub.several ? <Servers hub={hub} /> : null}
+          <Dim>{hub.sessions.length ? "  ·  F2 next server · Ctrl+C quit" : " /dev/x · Ctrl+C quit"}</Dim>
+        </>
+      }
+    >
+      <SignIn flow={flow} width={mainW} height={bodyH} canLeave={hub.sessions.some((s) => s.chat)} />
+    </Frame>
+  );
+}
+
+interface ChatProps {
+  hub: Hub;
+  session: Session;
+  chat: NonNullable<Session["chat"]>;
+  imageMode: ResolvedImageMode;
+}
+
+/** One server's conversation. The frame around it has the others. */
+function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatProps) {
+  const { suspendTerminal } = useApp();
+  const stdin = useStdin().stdin as NodeJS.ReadStream;
+  const { stdout } = useStdout();
+  const theme = useTheme();
+  const { columns, rows, width, showSidebar, mainW, bodyH } = useLayout();
+  const [input, setShown] = useState(session.draft);
+  /** Remembered for when you come back from another server, but never a secret. */
+  const setInput = (v: string) => {
+    session.draft = model.asking ? "" : v;
+    setShown(v);
+  };
+  const [drafts, setDrafts] = useState(0);
+  /** The suggestion list: only while typing at the end of the line; -1 = nothing picked with ↑/↓ yet (Tab takes the first). */
+  const [completing, setCompleting] = useState(false);
+  const [picked, setPicked] = useState(-1);
+  const [switcher, setSwitcher] = useState(false);
+  /** Choosing someone in the sidebar (Ctrl+P). */
+  const [choosing, setChoosing] = useState<Choosing | null>(null);
+  const [scroll, setScroll] = useState(0);
+  /** What /search found is on screen. */
+  const results = !switcher && model.results?.open ? model.results : null;
+  const page = switcher ? null : model.page;
+  const lastItem = useRef<{ id: number | null; key?: string }>({ id: null });
+
+  // What the model asks of the screen.
+  useEffect(() => {
+    const onDraft = (text: string) => {
+      setInput(text);
+      setCompleting(false);
+      setDrafts((n) => n + 1);
+    };
+    const onView = (file: FileInfo) => void viewImage(file);
+    model.on("view", onView);
+    model.on("gifs", chooseGif);
+    model.on("draft", onDraft);
+    return () => {
+      model.off("view", onView);
+      model.off("gifs", chooseGif);
+      model.off("draft", onDraft);
+    };
+  });
+
+  async function viewImage(file: FileInfo) {
+    let show: ReturnType<typeof openImage>;
+    try {
+      show = openImage(await model.during(`Loading ${file.name}…`, () => api.download(file.url)), file.name, imageMode, Math.max(10, columns - 2), Math.max(4, rows - 3));
+    } catch (err) {
+      return model.say(`Can't show ${file.name}: ${(err as Error).message}`, "error");
+    }
+    await suspendTerminal(() => show(stdin, stdout as NodeJS.WriteStream));
+  }
+
+  async function chooseGif({ gifs, conversationId }: { gifs: GifHit[]; conversationId: number }) {
+    let hit = null as GifHit | null;
+    try {
+      await suspendTerminal(async () => {
+        hit = await pickGif({ gifs, preview: (id) => downloadGiphy(id, "preview"), mode: imageMode, cols: Math.max(10, columns - 2), rows: Math.max(4, rows - 4) }, stdin, stdout as NodeJS.WriteStream);
+      });
+      if (hit) await model.sendGif(conversationId, hit.id, gifName(hit.title, hit.id));
+    } catch (err) {
+      model.say((err as Error).message, "error");
+    }
+  }
+
+  // ------------------------------------------------------------------ layout
+  const suggestions = completing && !switcher && !results ? model.suggest(input) : { word: "", items: [] };
+  const sugN = suggestions.items.length;
+  const sugH = Math.max(0, Math.min(sugN, MAX_SUGGESTIONS, bodyH - 4));
+  const menuOpen = sugH > 0;
+  const sugAt = Math.min(Math.max(0, picked), sugN - 1);
+  const live = switcher || results || page ? [] : model.progressIn(model.current).flatMap((p) => lastRows(`${p.username}: ${p.text}`, mainW - 2, MAX_PROGRESS).map((text) => ({ text, writing: p.writing })));
+  const liveRows = live.slice(-Math.max(0, Math.min(MAX_PROGRESS, Math.floor((bodyH - 2 - sugH) / 2))));
+  const paneH = Math.max(1, bodyH - 2 - sugH - liveRows.length); // header + footer lines
+
+  const accept = () => {
+    const v = input.slice(0, input.length - suggestions.word.length) + suggestions.items[sugAt]!.insert;
+    setInput(v);
+    model.typed(v);
+    setDrafts((n) => n + 1); // cursor to the end
+    setPicked(-1);
+    setCompleting(v.endsWith(" ")); // on to its argument
+  };
+
+  // A secret that isn't asked for anymore mustn't stay in the input, where it would become a message.
+  const asking = model.asking;
+  useEffect(() => {
+    if (!asking) return;
+    return () => setInput("");
+  }, [asking]);
+
+
+  const conv = model.conversation();
+  const items = buildItems(model, model.current);
+
+  // Keep the view still while scrolled up and new messages arrive below (older ones loading above don't move it).
+  const last = items.at(-1)?.key;
+  const prev = lastItem.current;
+  if (prev.id === model.current && scroll > 0 && prev.key !== last) {
+    const at = items.findIndex((i) => i.key === prev.key);
+    if (at >= 0) setScroll((s) => s + items.length - 1 - at);
+  }
+  lastItem.current = { id: model.current, key: last };
+
+  const nameW = nameWidth(items, model.bots);
+  const maxScroll = topScroll(items, mainW, paneH, nameW);
+  const shown = windowItems(items, Math.min(scroll, maxScroll), mainW, paneH, nameW);
+
+  // A search result that was just opened: into view, with what came after it below.
+  const { hit } = model;
+  useEffect(() => {
+    if (!hit?.ready) return;
+    const key = `m${hit.messageId}`;
+    const at = items.findIndex((i) => i.key === key);
+    if (at < 0) return;
+    let s = items.length - 1 - at;
+    for (let more = Math.floor(paneH / 2); s > 0 && more > 0; s--) {
+      more -= itemRows(items[items.length - s]!, mainW, nameW);
+      if (more < 0 || !windowItems(items, s - 1, mainW, paneH, nameW).some((i) => i.key === key)) break;
+    }
+    setScroll(s);
+  }, [hit, hit?.ready]);
+
+  const step = Math.max(1, shown.length - 1);
+  const scrollBy = (delta: number) => {
+    const next = Math.max(0, Math.min(maxScroll, scroll + delta));
+    setScroll(next);
+    // Near the top of what's loaded: fetch older messages.
+    if (delta > 0 && model.current !== null && items.length - next - shown.length < step * 2) void model.loadOlder(model.current);
+  };
+
+  const switchTo = (fn: () => void) => {
+    fn();
+    setScroll(0);
+  };
+
+  useInput((ch, key) => {
+    if (switcher) return;
+    if (results) {
+      if (key.ctrl && ch === "k") setSwitcher(true);
+      return; // the rest is for the list itself
+    }
+    if (key.escape && model.asking) return model.cancelAsking();
+    if (key.ctrl && ch === "k") {
+      setChoosing(null);
+      return setSwitcher(true);
+    }
+    if (choosing || (key.ctrl && ch === "p")) {
+      // Everyone in the sidebar, on every server it shows.
+      const persons = hub.shown.flatMap((s) => (s.chat ? people(s.chat.model).map((p) => ({ session: s, name: p.name, p })) : []));
+      if (key.ctrl && ch === "p") {
+        if (!showSidebar) return setSwitcher(true); // no room for the list: the switcher finds people too
+        const mine = persons.filter((x) => x.session === session);
+        return setChoosing(choosing ? null : (mine.find((x) => x.p.dm?.id === model.current) ?? mine[0] ?? persons[0] ?? null));
+      }
+      const at = Math.max(0, persons.findIndex((x) => x.session === choosing!.session && x.name === choosing!.name));
+      const go = (to: number) => setChoosing(persons[Math.max(0, Math.min(persons.length - 1, to))] ?? null);
+      if (key.return) {
+        const x = persons[at];
+        setChoosing(null);
+        return x?.session.chat && switchTo(() => (hub.activate(x.session), write(x.session.chat!.model, x.p)));
+      }
+      if (key.tab) return go((at + (key.shift ? -1 : 1) + persons.length) % persons.length);
+      if (key.upArrow || key.downArrow) return go(at + (key.upArrow ? -1 : 1));
+      if (key.pageUp || key.pageDown) return go(at + (key.pageUp ? -8 : 8));
+      if (key.escape) return setChoosing(null);
+      // A letter goes to the next name that starts with it.
+      const next = [...persons.slice(at + 1), ...persons.slice(0, at + 1)].find((x) => ch && !key.ctrl && !key.meta && x.name.startsWith(ch.toLowerCase()));
+      return next && setChoosing(next);
+    }
+    if (menuOpen) {
+      if ((key.tab && !key.shift) || (key.return && picked >= 0)) return accept();
+      if (!key.meta && (key.upArrow || key.downArrow)) return setPicked((sugAt + (key.upArrow ? -1 : 1) + sugN) % sugN);
+      if (key.escape) return setCompleting(false);
+    }
+    if (key.tab) return switchTo(() => hub.cycle(key.shift ? -1 : 1));
+    if (key.meta && key.upArrow) return switchTo(() => hub.cycle(-1));
+    if (key.meta && key.downArrow) return switchTo(() => hub.cycle(1));
+    if (key.meta && /^[1-9]$/.test(ch)) return switchTo(() => hub.goTo(Number(ch) - 1));
+    if (page) return; // the rest is for the page itself
+    if (key.pageUp) return scrollBy(step);
+    if (key.pageDown) return scrollBy(-step);
+    if (key.escape && model.hit) {
+      setScroll(0);
+      return model.backToResults();
+    }
+    if (key.escape) return scroll > 0 ? setScroll(0) : model.hideNotes();
+  });
+
+  const submit = (v: string) => {
+    setInput("");
+    setCompleting(false);
+    setPicked(-1);
+    setScroll(0);
+    void model.submit(v);
+  };
+
+  // ------------------------------------------------------------------ pieces
+  const parent = model.parent(conv);
+  const title = conv ? (parent ? `${model.label(parent)} ${model.label(conv)}` : model.label(conv)) : "/dev/x";
+  const sub = conv
+    ? [
+        conv.topic,
+        conv.type !== "dm" ? `${conv.members.length} member${conv.members.length === 1 ? "" : "s"}, ${model.onlineIn(conv.members)} online` : `${model.bots.has(model.peer(conv)!) ? "bot, " : ""}${model.users.get(model.peer(conv)!) ?? "offline"}`,
+        conv.connector?.assignee ? `assigned to ${conv.connector.assignee}` : "",
+        conv.connector?.pinned ? "pinned" : "",
+        conv.connector && !parent ? `connector: ${conv.connector.name}` : "",
+        conv.archived ? "archived" : "",
+        conv.notify === "mute" ? "muted" : conv.notify === "mentions" ? "notify: mentions" : "",
+        conv.botsRead ? "bots read everything" : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+
+  const busy = model.activity(model.current);
+  const aim = model.aim(input);
+  /** It would go out without a command, so it's in the line itself, which is always in view. */
+  const outside = aim?.plain ? `${cutTo(aim.text, Math.max(12, Math.floor(width / 3)))} ` : "";
+  const footer =
+    hit && model.results ? (
+      <Text color={theme.warn}>{hit.ready ? `Result ${model.results.index + 1} of ${model.results.hits.length} · Esc: back to the results` : "Going to that message…"}</Text>
+    ) : scroll > 0 ? (
+      <Text color={theme.warn}>{`↓ ${scroll} newer · PgDn / Esc to jump back`}</Text>
+    ) : aim && !aim.plain ? (
+      aim.out ? <Text color={theme.warn} bold wrap="truncate">{aim.text}</Text> : <Dim wrap="truncate">{aim.text}</Dim>
+    ) : busy ? (
+      <Dim italic>
+        {busy}
+      </Dim>
+    ) : (
+      <Text> </Text>
+    );
+
+  const st = model.conn.state;
+  const dot = st === "online" ? theme.ok : st === "signed-out" ? theme.error : theme.warn;
+  let host = "";
+  try {
+    host = new URL(linkBase).host;
+  } catch {
+    /* ignore */
+  }
+  const unreadElsewhere = hub.order().filter((x) => !(x.session === session && x.c.id === model.current) && x.c.unread > 0).length;
+  // Always in view where you type: with several servers, the wrong one is easily written to.
+  const where = hub.several ? session.name : "";
+  /** Where a message goes, while a page covers the conversation's name. */
+  const here = conv ? cutTo(title, Math.max(8, Math.floor(width / 4))) : "";
+
+  return (
+    <Frame
+      hub={hub}
+      choosing={choosing}
+      input={
+        <>
+          {where ? <Text color={serverColor(theme, hub, session)} bold>{`${where} `}</Text> : null}
+          {page && here ? <Dim>{`${here} `}</Dim> : null}
+          {outside ? <Text color={theme.warn} bold>{outside}</Text> : null}
+          <Text color={theme.accent} bold>
+            {"> "}
+          </Text>
+          <LineInput
+            value={input}
+            history={session.sent}
+            active={!switcher && !results && choosing === null}
+            escTaken={!!page}
+            toEnd={drafts}
+            width={width - 6 - (where ? where.length + 1 : 0) - (page && here ? displayWidth(here) + 1 : 0) - displayWidth(outside)}
+            menu={menuOpen ? (picked >= 0 ? "picked" : "open") : page && !input ? "open" : undefined}
+            onChange={(v, completable) => {
+              setInput(v);
+              setCompleting(completable);
+              setPicked(-1);
+              model.typed(v);
+            }}
+            onSubmit={submit}
+            mask={!!asking}
+            placeholder={asking ? "hidden: paste it here, then Enter" : aim?.plain ? "sent as you write it   (/team text: only here)" : conv ? `Message ${model.label(conv)}   (/help for commands)` : ""}
+          />
+        </>
+      }
+      status={
+        <>
+          {hub.several ? <Servers hub={hub} /> : <Text color={dot}> ●</Text>}
+          {model.update ? <Text color={theme.warn} bold>{` update: ${model.update.from} → ${model.update.to} ·`}</Text> : null}
+          <Dim>
+            {" "}
+            {st === "online" ? (hub.several ? "" : `${model.me}@${host}`) : st}
+            {model.conn.detail && st !== "online" ? ` — ${model.conn.detail}` : ""}
+            <Hint>{`  ·  ${hub.several ? `F2 next server · F3 ${hub.all ? "one" : "all"} · ` : ""}Ctrl+K switch · Ctrl+P people · /help · Ctrl+C quit`}</Hint>
+          </Dim>
+        </>
+      }
+    >
+      {switcher ? (
+        <Switcher
+          hub={hub}
+          width={mainW}
+          height={bodyH}
+          onClose={() => {
+            setSwitcher(false);
+            setScroll(0);
+          }}
+        />
+      ) : page ? (
+        <>
+          <Page page={page} plugins={model.pluginNames} width={mainW} height={bodyH - sugH} keys={choosing ? "off" : menuOpen ? "menu" : input ? "typing" : "all"} onClose={() => model.closePage()} />
+          {menuOpen ? <Suggestions items={suggestions.items} selected={sugAt} width={mainW} height={sugH} /> : null}
+        </>
+      ) : results ? (
+        <Results model={model} results={results} width={mainW} height={bodyH} />
+      ) : (
+        <>
+          <Text wrap="truncate">
+            <Text bold color={theme.title}>
+              {title}
+            </Text>
+            {!showSidebar && unreadElsewhere ? <Text color={theme.unread}>{`  (${unreadElsewhere} other${unreadElsewhere > 1 ? "s" : ""} unread, Tab)`}</Text> : null}
+            <Dim>{sub ? ` — ${sub}` : ""}</Dim>
+          </Text>
+          <MessagePane model={model} items={shown} width={mainW} height={paneH} linkBase={linkBase} numbers={model.numbers(input)} marked={hit?.messageId} />
+          {liveRows.map((row, i) => (
+            <Text key={i} wrap="truncate">
+              <Text color={theme.accent}>│ </Text>
+              {row.writing ? <Text color={theme.text}>{row.text}</Text> : <Dim italic>{row.text}</Dim>}
+            </Text>
+          ))}
+          <Box height={1}>{footer}</Box>
+          {menuOpen ? <Suggestions items={suggestions.items} selected={sugAt} width={mainW} height={sugH} /> : null}
+        </>
+      )}
+    </Frame>
+  );
+}

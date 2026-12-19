@@ -1,0 +1,7 @@
+# Local testing without Pangolin (publishes the ports on 127.0.0.1).
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+services:
+ devx_server:
+  ports:
+   - "127.0.0.1:${PORT:-8080}:80"
+   - "127.0.0.1:${SSH_PORT:-1122}:${SSH_PORT:-1122}"

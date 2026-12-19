@@ -1,0 +1,31 @@
+# Changelog
+
+What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
+
+## 1.0.0 (2026-12-19)
+
+The chat that was called devchat is now /dev/x. The command is `devx`.
+
+Coming from devchat:
+
+- **Everything moves with you:** accounts, passwords, messages, files, settings, bots, plugins and connectors. An admin sends `/export` in the old chat, then types its address and code when setting up the new server. No commands on the server.
+- The old server is read-only from then on, so nothing gets lost in between. `/export undo` there takes that back.
+- Install the new client, and sign in as you always did.
+- Plugins keep their secrets and work as they are. Bots and connectors that run as programs of their own only need the new address.
+
+What's new:
+
+- Secrets, like the mailbox passwords of connectors and the keys of plugins, are encrypted with a key that's only in the server's environment: `ENCRYPTION_KEY`. A copy of the data has none of them in it.
+- If that key is missing, or isn't the one the data was saved with, the server says so and doesn't start.
+- `/export` also moves one /dev/x server to another.
+
+What's here, in short:
+
+- Channels, private groups, direct messages and threads, with history, search, mentions and unread counts.
+- Files, images from the clipboard, GIFs, and pictures in the terminal.
+- A terminal app for several servers at once, a web app for phones, and SSH for machines without either.
+- Email and other chats in a channel, with connectors.
+- Bots, and plugins that add commands.
+- Themes, also your own.
+
+Send `/help` for every command.

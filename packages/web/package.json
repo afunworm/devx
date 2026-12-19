@@ -1,0 +1,17 @@
+{
+  "name": "devx-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "/dev/x in the browser, for phones",
+  "scripts": {
+    "build": "tsc -b && node build.mjs"
+  },
+  "dependencies": {
+    "@devx/protocol": "1.0.0",
+    "devx": "1.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

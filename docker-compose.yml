@@ -1,0 +1,114 @@
+# /dev/x server. People reach it only through one Pangolin private resource:
+#   destination 10.88.99.99   alias devx.internal   TCP 80 (web + chat) and 1122 (SSH mode)
+# The container has its own fixed IP so it can use port 80 without clashing with the host's port 80.
+# The connector (Newt / pangolin-site) must run on the host, which can reach container IPs.
+# No ports are published on the host. To check from the host: curl http://10.88.99.99/health
+#
+# This file has everything, and no network of anyone else. To also reach containers there by name (a plugin, the SSO server), use
+# docker-compose-pangolin.yml or docker-compose-dokploy.yml instead of it: each is this file plus one network. Settings belong here.
+volumes:
+ data:
+ # Only used for plugins from GitHub, see plugin_runner
+ plugin_runner:
+ plugin_out:
+ plugin_keys:
+ plugin_code:
+
+networks:
+ devx:
+  ipam:
+   config:
+    - subnet: 10.88.99.0/24
+ plugin_internet:
+
+services:
+ devx_server:
+  container_name: devx_server
+  networks:
+   devx:
+    ipv4_address: 10.88.99.99
+  build:
+   context: .
+   target: server
+  image: devx-server
+  restart: unless-stopped
+  volumes:
+   - data:/app/data
+   - plugin_runner:/run/devx-runner
+   - plugin_keys:/run/devx-gateway
+  environment:
+   # Always 80 (the container has its own IP, so it never clashes with the host)
+   - PORT=80
+   - SSH_PORT=${SSH_PORT:-1122}
+   # Time zone for timestamps in SSH sessions (the client shows your own local time), e.g. America/Los_Angeles
+   - TZ=${TZ:-UTC}
+   # What secrets in the database are encrypted with: 32 or more random characters. Keep a copy, but not with the backups.
+   - ENCRYPTION_KEY=${ENCRYPTION_KEY:?Set ENCRYPTION_KEY in the environment - 32 or more random characters}
+   # yes: only if that key is lost. A new one is used, and secrets have to be set again. Remove it after that start.
+   - ENCRYPTION_KEY_RESET=${ENCRYPTION_KEY_RESET:-}
+   # Plugins from GitHub, see plugin_runner
+   - PLUGIN_RUNNER_SOCKET=/run/devx-runner/runner.sock
+   - PLUGIN_GATEWAY_KEY=/run/devx-gateway/key
+
+ # Plugins from GitHub (/plugins install). Off until you put COMPOSE_PROFILES=plugins in .env (in Dokploy: the app's
+ # environment) and deploy again. The rest of /dev/x doesn't need it.
+ #
+ # The runner has no network at all: not even the host or other containers can be reached. It runs each plugin as a process of its
+ # own, as another user, in Deno without rights. It's root with four capabilities, only to do that. It refuses to run plugins
+ # if it finds that it isn't isolated like this.
+ plugin_runner:
+  container_name: devx_plugin_runner
+  profiles: [plugins]
+  build:
+   context: .
+   target: plugins
+  image: devx-plugins
+  command: runner
+  restart: unless-stopped
+  network_mode: none
+  read_only: true
+  tmpfs:
+   - /tmp:size=16m
+  cap_drop: [ALL]
+  cap_add: [CHOWN, SETUID, SETGID, KILL]
+  security_opt:
+   - no-new-privileges:true
+  mem_limit: ${PLUGIN_MEMORY_MB:-512}m
+  memswap_limit: ${PLUGIN_MEMORY_MB:-512}m
+  pids_limit: 512
+  cpus: 1
+  volumes:
+   - plugin_runner:/run/devx-runner
+   - plugin_out:/run/devx-out
+   - plugin_code:/plugins
+  environment:
+   # For all plugins together, and for each one
+   - PLUGIN_MEMORY_MB=${PLUGIN_MEMORY_MB:-512}
+   - PLUGIN_MEMORY_EACH_MB=${PLUGIN_MEMORY_EACH_MB:-128}
+
+ # The only way out for those plugins, through a socket: to port 443 of the hosts that an admin approved for each one, never to
+ # private addresses. It runs no plugin code.
+ plugin_gateway:
+  container_name: devx_plugin_gateway
+  profiles: [plugins]
+  build:
+   context: .
+   target: plugins
+  image: devx-plugins
+  command: gateway
+  restart: unless-stopped
+  user: "1000:1000"
+  networks:
+   - plugin_internet
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+   - no-new-privileges:true
+  mem_limit: 128m
+  pids_limit: 64
+  volumes:
+   - plugin_out:/run/devx-out
+   - plugin_keys:/run/devx-gateway:ro
+  environment:
+   # More addresses that plugins may never reach, like this server's own public one (comma-separated)
+   - PLUGIN_BLOCK_IPS=${PLUGIN_BLOCK_IPS:-}

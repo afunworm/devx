@@ -1,0 +1,37 @@
+# docker-compose.yml plus Dokploy's network, so the chat server can reach apps that Dokploy runs by their container names.
+# In Dokploy, set the app's Compose Path to ./docker-compose-dokploy.yml. By hand:
+#   docker compose -f docker-compose-dokploy.yml up -d --build
+# Use it instead of docker-compose.yml, not together with it. Same container, same data. The network must exist already.
+volumes:
+ data:
+ plugin_runner:
+ plugin_out:
+ plugin_keys:
+ plugin_code:
+
+networks:
+ dokploy-network:
+  external: true
+ devx:
+  ipam:
+   config:
+    - subnet: 10.88.99.0/24
+ plugin_internet:
+
+services:
+ devx_server:
+  extends:
+   file: docker-compose.yml
+   service: devx_server
+  networks:
+   dokploy-network:
+
+ plugin_runner:
+  extends:
+   file: docker-compose.yml
+   service: plugin_runner
+
+ plugin_gateway:
+  extends:
+   file: docker-compose.yml
+   service: plugin_gateway

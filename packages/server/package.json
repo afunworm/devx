@@ -1,0 +1,29 @@
+{
+  "name": "server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "/dev/x server: HTTP + WebSocket + SQLite",
+  "bin": {
+    "devx-admin": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node --env-file-if-exists=../../.env dist/index.js",
+    "admin": "node dist/cli.js",
+    "test": "node --test --test-timeout=60000 \"dist/**/*.test.js\""
+  },
+  "dependencies": {
+    "@devx/protocol": "1.0.0",
+    "better-sqlite3": "^12.11.1",
+    "devx": "1.0.0",
+    "imapflow": "2.12.2",
+    "mailparser": "3.15.2",
+    "nodemailer": "10.6.3",
+    "ssh2": "^2.0.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "8.0.2"
+  }
+}

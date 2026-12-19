@@ -1,0 +1,63 @@
+{
+  "name": "devx",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "/dev/x — terminal chat client",
+  "bin": {
+    "devx": "dist/bin.js"
+  },
+  "files": [
+    "dist",
+    "examples"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/bin.js",
+    "test": "node --test --test-timeout=60000 \"dist/**/*.test.js\""
+  },
+  "dependencies": {
+    "@devx/protocol": "1.0.0",
+    "ink": "^8.0.0",
+    "jpeg-js": "^0.4.4",
+    "node-notifier": "^10.0.1",
+    "omggif": "^1.0.10",
+    "pngjs": "^7.0.0",
+    "qrcode-generator": "^2.0.4",
+    "react": "^19.3.1",
+    "ws": "^8.23.4"
+  },
+  "exports": {
+    "./embed": {
+      "types": "./dist/embed.d.ts",
+      "default": "./dist/embed.js"
+    },
+    "./bot": {
+      "types": "./dist/bot.d.ts",
+      "default": "./dist/bot.js"
+    },
+    "./connector": {
+      "types": "./dist/connector.d.ts",
+      "default": "./dist/connector.js"
+    },
+    "./themes": {
+      "types": "./dist/themes.d.ts",
+      "default": "./dist/themes.js"
+    },
+    "./commands": {
+      "types": "./dist/commands.d.ts",
+      "default": "./dist/commands.js"
+    },
+    "./gif": {
+      "types": "./dist/gif.d.ts",
+      "default": "./dist/gif.js"
+    },
+    "./web": {
+      "types": "./dist/web.d.ts",
+      "default": "./dist/web.js"
+    },
+    "./package.json": "./package.json"
+  }
+}

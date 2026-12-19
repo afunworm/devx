@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "name": "releases",
+  "about": "the latest release of a GitHub project",
+  "main": "plugin.mjs",
+  "hosts": ["api.github.com"],
+  "settings": [{ "name": "GITHUB_TOKEN", "about": "lets it ask GitHub more often", "required": false }]
+}

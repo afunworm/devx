@@ -1,0 +1,36 @@
+# docker-compose.yml plus Pangolin's network, so the chat server can reach containers there by name.
+#   docker compose -f docker-compose-pangolin.yml up -d --build
+# Use it instead of docker-compose.yml, not together with it. Same container, same data. The network must exist already.
+volumes:
+ data:
+ plugin_runner:
+ plugin_out:
+ plugin_keys:
+ plugin_code:
+
+networks:
+ pangolin:
+  external: true
+ devx:
+  ipam:
+   config:
+    - subnet: 10.88.99.0/24
+ plugin_internet:
+
+services:
+ devx_server:
+  extends:
+   file: docker-compose.yml
+   service: devx_server
+  networks:
+   pangolin:
+
+ plugin_runner:
+  extends:
+   file: docker-compose.yml
+   service: plugin_runner
+
+ plugin_gateway:
+  extends:
+   file: docker-compose.yml
+   service: plugin_gateway

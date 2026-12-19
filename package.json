@@ -1,0 +1,33 @@
+{
+  "name": "devx-monorepo",
+  "private": true,
+  "type": "module",
+  "description": "/dev/x — terminal chat over Pangolin",
+  "workspaces": [
+    "packages/protocol",
+    "packages/server",
+    "packages/client",
+    "packages/web"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -b packages/protocol packages/client packages/server packages/web && node packages/web/build.mjs",
+    "clean": "tsc -b --clean packages/protocol packages/client packages/server packages/web",
+    "test": "npm run build && npm test --workspaces --if-present",
+    "server": "npm run start -w server",
+    "devx": "node packages/client/dist/bin.js",
+    "pack:client": "node scripts/pack-client.mjs"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.20.8",
+    "@types/node-notifier": "^8.0.5",
+    "@types/pngjs": "^6.0.5",
+    "@types/react": "^19.3.4",
+    "@types/ssh2": "^1.15.6",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.1.2"
+  }
+}
