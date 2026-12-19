@@ -210,12 +210,13 @@ test("on screen: all servers or one, where you write, drafts that stay with thei
   };
   const press = async (k: string) => (stdin.write(k), new Promise((r) => setTimeout(r, 60)));
   const ac = new AbortController();
-  const done = runChat({ stdin: stdin as never, stdout: stdout as never, notifications: "off", images: "off", localFiles: false, clipboard: false, remote: true, patchConsole: false, signal: ac.signal });
+  const done = runChat({ stdin: stdin as never, stdout: stdout as never, notifications: "off", images: "off", localFiles: false, clipboard: false, remote: true, patchConsole: false, signal: ac.signal, version: "99.0.0", downloadedFrom: "http://devx.internal" });
   try {
     let s = "";
     for (let i = 0; i < 30 && !/1 # general[^]*2 # general/.test(s); i++) s = await screen();
     assert.match(s, /work[^]*1 # general[^]*@mary[^]*home[^]*2 # general[^]*@alex/);
     assert.match(s, /work > /);
+    assert.match(s, /v99\.0\.0 from devx\.internal *$/m);
     await press("a secret plan for work");
     await press("\x1bOQ"); // F2 is free now
     assert.match(await screen(), /work > a secret plan[^]*F10 next server/);

@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.7.3 (2026-12-19)
+
+- **Which client you have, and where it came from:** the line at the bottom shows it on the right, like `v1.7.3 from devx.internal`. `/servers` says it too, with the version of each server, and so does `/servers info`.
+
 ## 1.7.2 (2026-12-19)
 
 - `/keys configure` now shows F11 too, locked, and says why: terminals and browsers use it for full screen. F10 and F12 say what they do with several servers, and that you can change that.

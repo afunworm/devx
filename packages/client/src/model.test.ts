@@ -745,7 +745,7 @@ test("/plugins allow-links: shows and sets what a plugin may link to; its answer
 test("/servers: lists, goes to, adds and names; only where there can be several", async () => {
   const api = { history: async () => ({ messages: [], more: false }) } as unknown as Api;
   const s = (name: string, more: object) => ({ name, host: name, signedIn: true, online: true, current: false, unread: 0, ...more });
-  const list = [s("work", { host: "a.internal", username: "al", current: true }), s("b.internal", { username: "bo", online: false, unread: 2 }), s("c.internal", { signedIn: false, online: false })];
+  const list = [s("work", { host: "a.internal", username: "al", current: true, version: "1.8.0" }), s("b.internal", { username: "bo", online: false, unread: 2 }), s("c.internal", { signedIn: false, online: false })];
   const did: string[] = [];
   const book = {
     list: () => list,
@@ -762,7 +762,7 @@ test("/servers: lists, goes to, adds and names; only where there can be several"
   };
   const themes: string[] = [];
   const make = (over: object) => {
-    const m = new ChatModel({ api, send: () => true, notify: () => {}, localFiles: true, clipboard: false, version: "1.13.0", ...over });
+    const m = new ChatModel({ api, send: () => true, notify: () => {}, localFiles: true, clipboard: false, version: "1.13.0", downloadedFrom: "http://a.internal", ...over });
     return { m };
   };
   const { m } = make({ servers: book, setTheme: (x: string) => themes.push(x), send: (x: { type: string }) => (assert.notEqual(x.type, "theme"), true) });
@@ -770,7 +770,7 @@ test("/servers: lists, goes to, adds and names; only where there can be several"
   await tick();
   assert.equal(m.update as unknown, null); // an older server among several doesn't ask for its older client
   await m.submit("/servers");
-  assert.match(allNotes(m), /✓ work +al +a\.internal\n +b\.internal +bo, offline, 2 unread\n +c\.internal +signed out/);
+  assert.match(allNotes(m), /✓ work +al +a\.internal +v1\.8\.0\n +b\.internal +bo, offline, 2 unread\n +c\.internal +signed out\n\nYour client: 1\.13\.0 from a\.internal\./);
   for (const line of ["/servers open b.internal", "/server add chat.example.com", "/servers add", "/servers login", "/servers rename b.internal home", "/servers remove b.internal", "/servers open down"]) await m.submit(line);
   assert.deepEqual(did, ["open b.internal", "add chat.example.com", "add ", "login ", "rename b.internal home", "remove b.internal", "open down"]);
   assert.match(allNotes(m), /doesn't know the server down/);

@@ -127,8 +127,15 @@ function Frame({ hub, choosing = null, input, status, children }: { hub: Hub; ch
           {input}
         </Box>
       </Box>
-      <Box height={1}>
-        <Text wrap="truncate">{status}</Text>
+      <Box height={1} width={width}>
+        <Box flexGrow={1} flexShrink={1}>
+          <Text wrap="truncate">{status}</Text>
+        </Box>
+        {hub.client && width >= 60 ? (
+          <Box flexShrink={0} marginLeft={2} marginRight={1}>
+            <Dim>{hub.client}</Dim>
+          </Box>
+        ) : null}
       </Box>
     </Box>
   );
@@ -165,6 +172,7 @@ function SigningIn({ hub }: { hub: Hub }) {
     if (key.escape && !input && !flow?.skip()) hub.cancelSignIn();
   });
   if (!flow) return null;
+  const keysText = hub.sessions.length ? "  ·  F10 next server · Ctrl+C quit" : " /dev/x · Ctrl+C quit";
   const { label, hidden, hint } = flow.prompt;
   return (
     <Frame
@@ -189,7 +197,7 @@ function SigningIn({ hub }: { hub: Hub }) {
       status={
         <>
           {hub.several ? <Servers hub={hub} /> : null}
-          <Dim>{hub.sessions.length ? "  ·  F10 next server · Ctrl+C quit" : " /dev/x · Ctrl+C quit"}</Dim>
+          <Dim>{keysText}</Dim>
         </>
       }
     >
@@ -501,6 +509,9 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
   /** Where a message goes, while a page covers the conversation's name. */
   const here = conv ? cutTo(title, Math.max(8, Math.floor(width / 4))) : "";
 
+  const updateText = model.update ? ` update: ${model.update.from} → ${model.update.to} ·` : "";
+  const stateText = ` ${st === "online" ? (hub.several ? "" : `${model.me}@${host}`) : st}${model.conn.detail && st !== "online" ? ` — ${model.conn.detail}` : ""}`;
+  const keysText = `  ·  ${panel ? "" : model.keyHints().map((k) => `${k.key} ${k.label} · `).join("")}${hub.several ? serverKey("next", "next server") + serverKey("all", hub.all ? "one" : "all") : ""}Ctrl+K switch · Ctrl+P people · F1 help · Ctrl+C quit`;
   return (
     <Frame
       hub={hub}
@@ -537,12 +548,10 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
       status={
         <>
           {hub.several ? <Servers hub={hub} /> : <Text color={dot}> ●</Text>}
-          {model.update ? <Text color={theme.warn} bold>{` update: ${model.update.from} → ${model.update.to} ·`}</Text> : null}
+          {updateText ? <Text color={theme.warn} bold>{updateText}</Text> : null}
           <Dim>
-            {" "}
-            {st === "online" ? (hub.several ? "" : `${model.me}@${host}`) : st}
-            {model.conn.detail && st !== "online" ? ` — ${model.conn.detail}` : ""}
-            <Hint>{`  ·  ${panel ? "" : model.keyHints().map((k) => `${k.key} ${k.label} · `).join("")}${hub.several ? serverKey("next", "next server") + serverKey("all", hub.all ? "one" : "all") : ""}Ctrl+K switch · Ctrl+P people · F1 help · Ctrl+C quit`}</Hint>
+            {stateText}
+            <Hint>{keysText}</Hint>
           </Dim>
         </>
       }

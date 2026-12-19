@@ -290,6 +290,7 @@ of each other: each has its own accounts, and can have a private address or a pu
   Only addresses and names are kept, never logins, but whoever runs that server can see them. Nothing changes by itself on your other computers: new servers are offered, and what you remove on one stays on the others. `/servers sync off` stops it here, `/servers sync delete` deletes the list.
 - **All are connected all the time.** Unread counts and notifications come from each, with its name. If one is down, the others go on.
 - **F12** (`/servers all`) switches between all servers in the sidebar and only the open one. **F10** (`/servers next`) goes to the next server. Tab, Alt+↑/↓, Alt+1..9 and Ctrl+K work across all that are shown. The chat remembers both.
+- **One client for all of them.** The line at the bottom and `/servers` say which version it is and which server it was downloaded from. It can be updated from any of them.
 - **The input says where you are**: `home > `, with a color for each server. What you type, commands, plugins and `/post` only ever go to that one. An unfinished message stays with its server.
 - The theme belongs to this device, not to a server.
 - Over SSH and in the web app there is one server: the one you connected to.

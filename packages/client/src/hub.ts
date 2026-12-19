@@ -5,7 +5,7 @@ import type { Conversation, SavedServer } from "@devx/protocol";
 import { Api } from "./api.js";
 import { loadConfig, saveConfig, type ClientConfig } from "./config.js";
 import { Connection } from "./connection.js";
-import { ChatModel, type ModelDeps, type ServerBook } from "./model.js";
+import { ChatModel, clientText, type ModelDeps, type ServerBook } from "./model.js";
 import { people } from "./people.js";
 import { findServer, hostOf, knownServers, nameOf, putLogin, removeServer, renameServer, serverAddress } from "./servers.js";
 import { SignInFlow, type SignedIn } from "./signin.js";
@@ -28,7 +28,7 @@ export interface HubOptions {
   /** SSH mode: this server and no other. Nothing is read from or written to the config file. */
   only?: { serverUrl: string; token: string; linkBase?: string };
   notify: ModelDeps["notify"];
-  model: Pick<ModelDeps, "localFiles" | "clipboard" | "readClipboardImage" | "downloadGiphy" | "version">;
+  model: Pick<ModelDeps, "localFiles" | "clipboard" | "readClipboardImage" | "downloadGiphy" | "version" | "downloadedFrom">;
   deviceName?: string;
   /** Offered as the first server's address. */
   suggested?: string;
@@ -227,6 +227,11 @@ export class Hub extends EventEmitter<{ change: []; quit: [] }> {
 
   setAway(away: boolean): void {
     for (const s of this.sessions) s.chat?.model.setAway(away);
+  }
+
+  /** This client, for the line at the bottom: "v1.7.0 from devx.internal". Empty over SSH, where it's the server's. */
+  get client(): string {
+    return this.o.model.version ? `v${clientText(this.o.model)}` : "";
   }
 
   /** The newest client that one of the servers offers. */
@@ -428,7 +433,7 @@ export class Hub extends EventEmitter<{ change: []; quit: [] }> {
 
   private readonly book: ServerBook = {
     list: () =>
-      this.sessions.map((s) => ({ name: s.name, host: hostOf(s.serverUrl), username: s.username, signedIn: !!s.chat, online: s.chat?.conn.state === "online", current: s === this.active, unread: unreadIn(s) })),
+      this.sessions.map((s) => ({ name: s.name, host: hostOf(s.serverUrl), username: s.username, signedIn: !!s.chat, online: s.chat?.conn.state === "online", current: s === this.active, unread: unreadIn(s), version: s.chat?.model.serverVersion })),
     info: (name) => {
       const s = name ? this.find(name) : this.active!;
       return { name: s.name, serverUrl: s.serverUrl, username: s.username, api: s.chat?.api ?? null, state: s.chat?.conn.state ?? "signed out" };

@@ -100,7 +100,7 @@ export interface Results {
 
 /** What /servers works with (hub.ts). */
 export interface ServerBook {
-  list(): { name: string; host: string; username?: string; signedIn: boolean; online: boolean; current: boolean; unread: number }[];
+  list(): { name: string; host: string; username?: string; signedIn: boolean; online: boolean; current: boolean; unread: number; version?: string }[];
   /** Empty: the one that's open. `api` null: signed out there. */
   info(name: string): { name: string; serverUrl: string; username?: string; api: Api | null; state: string };
   open(name: string): void;
@@ -126,6 +126,8 @@ export interface ModelDeps {
   /** This client's version and its server, to offer updates (not set in SSH mode, which always runs the server's). */
   version?: string;
   serverUrl?: string;
+  /** The server this client came from, which doesn't have to be one it's signed in to. */
+  downloadedFrom?: string;
   api: Api;
   send(msg: ClientMessage): boolean;
   notify(title: string, body: string): void;
@@ -234,6 +236,12 @@ function amount(n: { messages: number; files: number; threads: number }): string
 const isNewer = (a: string, b: string): boolean => a.localeCompare(b, "en", { numeric: true }) > 0;
 
 /** Installs the client this server serves (same version as the server). */
+/** "1.7.0 from devx.internal" */
+export const clientText = (d: Pick<ModelDeps, "version" | "downloadedFrom">): string => {
+  const from = d.downloadedFrom && URL.canParse(d.downloadedFrom) ? new URL(d.downloadedFrom).host : "";
+  return `${d.version ?? ""}${from ? ` from ${from}` : ""}`;
+};
+
 export const updateCommand = (serverUrl: string) => `npm i -g ${serverUrl}/install/devx.tgz`;
 
 /** "@mary 1 2", "1,2,3". Null: something else is in it, so better nothing than a guess. */
@@ -256,6 +264,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
   isAdmin = false;
   /** Set when the server (and the client it offers) has another version than this client. */
   update: { from: string; to: string } | null = null;
+  serverVersion?: string;
   conn: { state: ConnState; detail?: string } = { state: "connecting" };
   users = new Map<string, Presence>();
   /** Which of them are bots. */
@@ -1345,6 +1354,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
       this.changed();
     } else this.openDefault();
 
+    this.serverVersion = msg.version;
     const mine = this.deps.version;
     // With several servers, an older one shouldn't ask for its older client: that would go back and forth.
     const wanted = (theirs: string, own: string) => isNewer(theirs, own) || (theirs !== own && (this.deps.servers?.list().length ?? 0) < 2);
@@ -1909,7 +1919,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
       ...(at.serverUrl ? [{ name: "connects to", text: at.serverUrl }] : []),
       { name: "connection", text: at.state },
       ...(at.username ? [{ name: "signed in as", text: at.username }] : []),
-      ...(version ? [{ name: "your client", text: version }] : []),
+      ...(version ? [{ name: "your client", text: clientText(this.deps) }] : []),
     ];
     if (!at.api) return this.show(detailText([...client, { name: "more", text: `sign in first: /servers login ${at.name}` }]), still, at.name);
     const from = at.api;
@@ -2348,7 +2358,8 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
           return this.show(
             [
               "Servers (/servers next, /servers all; their keys: /keys):",
-              ...list.map((s) => `  ${s.current ? "✓" : " "} ${s.name.padEnd(pad)}  ${s.signedIn ? `${s.username ?? ""}${s.online ? "" : ", offline"}` : "signed out"}${s.unread ? `, ${s.unread} unread` : ""}${s.host === s.name ? "" : `  ${s.host}`}`),
+              ...list.map((s) => `  ${s.current ? "✓" : " "} ${s.name.padEnd(pad)}  ${s.signedIn ? `${s.username ?? ""}${s.online ? "" : ", offline"}` : "signed out"}${s.unread ? `, ${s.unread} unread` : ""}${s.host === s.name ? "" : `  ${s.host}`}${s.version ? `  v${s.version}` : ""}`),
+              ...(this.deps.version ? ["", `Your client: ${clientText(this.deps)}. It's the same one for all of them.`] : []),
             ].join("\n"),
             still,
           );

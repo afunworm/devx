@@ -215,6 +215,7 @@ test("ssh first sign-in: SSO with a QR code; hanging up halfway leaves nothing b
     assert.equal(s.store.listSshKeys(user.id).length, 1);
     // A plugin's command, in this session and in the next one, which only used the key
     const roll = async (sh: typeof a) => {
+      await new Promise((r) => setTimeout(r, 300)); // drawn is not yet listening, on a busy computer
       for (const ch of "/dice roll 2d6") sh.stream.write(ch);
       sh.stream.write("\r");
       await sh.until(/From dice, only you see this[\s\S]*4 \+ 3 = 7/);

@@ -6,7 +6,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { conversationLabel, formatBytes, normalizeUsername, type Conversation } from "@devx/protocol";
 import { Api, ApiError } from "./api.js";
-import { configPath, defaultServer, isSSH, loadConfig, saveConfig, type ClientConfig } from "./config.js";
+import { configPath, defaultServer, downloadedFrom, isSSH, loadConfig, saveConfig, type ClientConfig } from "./config.js";
 import { runChat } from "./embed.js";
 import { detectImageMode, imageModes, type ImageMode } from "./images.js";
 import { updateCommand } from "./model.js";
@@ -122,6 +122,7 @@ async function chat(signIn?: string) {
     clipboard: !ssh,
     remote: ssh,
     version,
+    downloadedFrom: downloadedFrom(),
     deviceName: deviceName(),
     suggested: process.env.DEVX_URL || defaultServer(),
     signIn,

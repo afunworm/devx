@@ -39,15 +39,16 @@ export interface ClientConfig {
 }
 
 /** The server this client was downloaded from: it writes its address into dist/defaults.json of the package it serves. */
-export function defaultServer(): string {
+export function downloadedFrom(): string | undefined {
   try {
     const { serverUrl } = JSON.parse(fs.readFileSync(new URL("./defaults.json", import.meta.url), "utf8")) as { serverUrl?: string };
-    if (serverUrl) return serverUrl;
+    return serverUrl || undefined;
   } catch {
-    /* run from the repo: no defaults.json */
+    return undefined; // run from the repo: no defaults.json
   }
-  return "http://devx.internal";
 }
+
+export const defaultServer = (): string => downloadedFrom() ?? "http://devx.internal";
 
 export function configPath(): string {
   if (process.env.DEVX_CONFIG) return path.resolve(process.env.DEVX_CONFIG);

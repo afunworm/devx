@@ -32,6 +32,8 @@ export interface RunChatOptions {
   signal?: AbortSignal;
   /** This client's version: offers an update when a server has another one. */
   version?: string;
+  /** The server it was downloaded from. */
+  downloadedFrom?: string;
   deviceName?: string;
   /** Offered as the first server's address. */
   suggested?: string;
@@ -45,7 +47,7 @@ export async function runChat(o: RunChatOptions): Promise<{ update: ReturnType<H
   const options: HubOptions = {
     only: o.serverUrl ? { serverUrl: o.serverUrl, token: o.token ?? "", linkBase: o.linkBase } : undefined,
     notify: createNotifier(o.notifications ?? "auto", stdout, o.remote),
-    model: { localFiles: o.localFiles ?? true, clipboard: o.clipboard ?? true, readClipboardImage, downloadGiphy: (id) => downloadGiphy(id), version: o.version },
+    model: { localFiles: o.localFiles ?? true, clipboard: o.clipboard ?? true, readClipboardImage, downloadGiphy: (id) => downloadGiphy(id), version: o.version, downloadedFrom: o.downloadedFrom },
     deviceName: o.deviceName,
     suggested: o.suggested,
   };
