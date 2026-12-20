@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.11.0 (2026-12-19)
+
+- **Email follows the mailbox:** what you archive, delete or move out of the inbox in Outlook, Gmail or on your phone is archived here too, and it comes back when it's back in the inbox. Read and unread there counts here for everyone. Pinned conversations, and ones assigned to someone, stay. Turn it off, or keep only the moving, with the email setting `follow-mailbox` (`/channels configure`).
+- **For connector authors:** `channel.posted()` and `channel.sync()` do the same for anything else. See "Put away at your side" at `/docs/connectors`.
+
 ## 1.10.0 (2026-12-19)
 
 - **`/previous` goes back to the email you had open before**, and further back each time. Also to one you've just archived. `/prev` is the same.

@@ -235,7 +235,7 @@ async function fakeGraph() {
         const conv = /^conversationId eq '(.*)'$/.exec(filter)?.[1]!.replaceAll("''", "'");
         if (conv) return answer(200, { value: inFolder.filter((x) => x.conversationId === conv).map(({ id, receivedDateTime }) => ({ id, receivedDateTime })).reverse() });
         const since = /^receivedDateTime ge (.*)$/.exec(filter)?.[1];
-        if (since) return answer(200, { value: inFolder.filter((x) => x.receivedDateTime >= since).map(({ id, receivedDateTime }) => ({ id, receivedDateTime })) });
+        if (since) return answer(200, { value: inFolder.filter((x) => x.receivedDateTime >= since).map(({ id, receivedDateTime, isRead }) => ({ id, receivedDateTime, isRead: !!isRead })) });
         const from = /^lastModifiedDateTime ge (.*)$/.exec(filter)![1]!;
         const skip = Number(url.searchParams.get("skip") ?? 0);
         const found = inFolder.filter((x) => x.lastModifiedDateTime >= from).sort((a, b) => (a.lastModifiedDateTime < b.lastModifiedDateTime ? -1 : 1));
@@ -323,6 +323,12 @@ test("Microsoft 365: in, out, files, trash, and what's wrong", async () => {
     assert.equal(t!.name, "Order");
     await until("the picture", () => s.bodies(t!.id).length === 2);
     assert.equal(first.isRead, undefined);
+    // Read in Outlook: read here too
+    const seen = () => s.store.db.prepare("SELECT COUNT(*) FROM connector_seen WHERE conversation_id = ?").pluck().get(t!.id) as number;
+    assert.equal(seen(), 0);
+    first.isRead = true;
+    await until("read here", () => seen() > 0);
+    delete first.isRead;
     s.store.addMember(t!.id, s.mary); // only now: the channel has one line for it all, also while nobody is in the thread
     assert.deepEqual(s.bodies(id).filter((b) => b.includes("↳")).map((b) => b.replace(/^.*?↳/, "↳")), ["↳ Order: Where is it? [cid:shot]  📎 1"]);
     assert.match(s.bodies(t!.id).join("\n"), /^Jane ⇄: Where is it\?\n\[cid:shot\]\nJane ⇄: 📎 shot\.png/);
@@ -607,6 +613,27 @@ test("IMAP and SMTP, with a real mail server", { skip: mailHost ? false : "needs
     const composed = await s.run(id, "compose", "jane@x.com Hello | New one");
     assert.equal(s.store.history(composed.body.open).messages[0]!.body, "New one");
     assert.equal((await got(start + 5)).subject, "Hello");
+
+    // Done in the mailbox itself: read there is read here, for everyone; archived there and back again
+    await s.at(id, "POST", { settings: { "mark-read": "opened" } });
+    const seen = () => s.store.db.prepare("SELECT user_id FROM connector_seen WHERE conversation_id = ?").pluck().all(old) as number[];
+    const inFolder = async (f: string, what: (lock: unknown) => Promise<unknown>) => {
+      const lock = await own.getMailboxLock(f);
+      try {
+        await what(lock);
+      } finally {
+        lock.release();
+      }
+    };
+    await own.mailboxCreate("Archive").catch(() => {});
+    assert.equal(seen().includes(s.mary), false);
+    await inFolder("INBOX", () => own.messageFlagsAdd({ subject: "Too old" }, ["\\Seen"]));
+    await until("read here", () => seen().includes(s.mary), 10_000);
+    await inFolder("INBOX", () => own.messageMove({ subject: "Too old" }, "Archive"));
+    await until("archived here", () => s.store.isArchived(old), 10_000);
+    await inFolder("Archive", () => own.messageMove("1:*", "INBOX"));
+    await until("back here", () => !s.store.isArchived(old), 10_000);
+    await s.at(id, "POST", { settings: { "mark-read": "always" } });
 
     // Off while one comes in and one is sent
     await c.stop();

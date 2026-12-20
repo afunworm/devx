@@ -560,7 +560,7 @@ test("plain messages: checked in the description, off until an admin turns them 
 
   const s = await live();
   try {
-    assert.deepEqual(s.me.features, ["plain", "typing", "details", "opened", "keys", "addressed"]);
+    assert.deepEqual(s.me.features, ["plain", "typing", "details", "opened", "keys", "addressed", "sync"]);
     const info = async () => (await call(s.base, "GET", "/api/admin/connectors", undefined, s.admin)).body.connectors.find((c: any) => c.name === "helpdesk").channels[0].plain;
     assert.deepEqual(await info(), { command: "reply", on: false });
     // Off: nothing leaves, also if a client thinks it does
@@ -783,7 +783,7 @@ test("the library: a plain message runs its command, and typing goes both ways",
   });
   try {
     await c.start();
-    assert.deepEqual(c.features, ["plain", "typing", "details", "opened", "keys", "addressed"]);
+    assert.deepEqual(c.features, ["plain", "typing", "details", "opened", "keys", "addressed", "sync"]);
     await s.attach(s.support);
     await until("the channel", () => channel);
     await channel!.message({ ref: "m1", from: { name: "Jane" }, text: "Hello?", thread: { ref: "t1", title: "Jane", to: "Jane" } });
@@ -1129,6 +1129,57 @@ test("/next: through what's unread, with a real client; not what's archived, ass
     assert.match((m.notices.get(m.current!) ?? []).map((n) => n.text).join(), /is for channels where/);
   } finally {
     c?.ws.close();
+    await s.stop();
+  }
+});
+
+test("put away or read at the connector's side: archived, reopened and read here, once, and never what someone still wants", async () => {
+  const s = await setup();
+  try {
+    await s.api("PUT", "", DESCRIBE);
+    await s.attach(s.support);
+    await s.jane("m1", "Hello?");
+    await s.jane("m2", "Anyone?");
+    await s.jane("m3", "Other", { thread: { ref: "t2", title: "Other" } });
+    const [t1, t2] = ["t1", "t2"].map((ref) => s.store.db.prepare("SELECT conversation_id FROM connector_threads WHERE ref = ?").pluck().get(ref) as number);
+    const posted = async () => (await s.api("GET", `/messages?channel=${s.support}`)).body.messages.map((m: any) => ({ ...m, at: typeof m.at }));
+    const sync = async (messages: object[]) => (await s.api("POST", "/messages/sync", { channel: s.support, messages })).body.changed;
+    const seen = (id: number) => (s.store.db.prepare("SELECT user_id FROM connector_seen WHERE conversation_id = ? ORDER BY user_id").pluck().all(id) as number[]);
+
+    assert.deepEqual(await posted(), [
+      { ref: "m3", thread: "t2", at: "string" },
+      { ref: "m2", thread: "t1", at: "string" },
+      { ref: "m1", thread: "t1", at: "string" },
+    ]);
+
+    // Read there: for everyone here, once
+    assert.equal(await sync([{ ref: "m1", read: true }, { ref: "m2", read: true }, { ref: "nope", read: true }]), 1);
+    assert.deepEqual(seen(t1), [s.al, s.mary]);
+    assert.equal(await sync([{ ref: "m1", read: true }, { ref: "m2", read: true }]), 0);
+    assert.equal(await sync([{ ref: "m2", read: false }]), 1);
+    assert.deepEqual(seen(t1), []);
+    // Done from here: only noted
+    assert.equal(await sync([{ ref: "m3", read: true, here: true }]), 0);
+    assert.deepEqual(seen(t2), []);
+    assert.deepEqual((await posted())[0], { ref: "m3", thread: "t2", at: "string", read: true });
+
+    // Put away: only when all of it is, as far as the connector said
+    assert.equal(await sync([{ ref: "m1", gone: true }, { ref: "m2", gone: false }]), 0);
+    assert.equal(s.store.isArchived(t1), false);
+    assert.equal(await sync([{ ref: "m2", gone: true }]), 1);
+    assert.equal(s.store.isArchived(t1), true);
+    assert.equal(await sync([{ ref: "m2", gone: false }]), 1);
+    assert.equal(s.store.isArchived(t1), false);
+    // Pinned or someone's: it stays
+    await s.api("POST", "/threads", { channel: s.support, ref: "t2", pinned: true });
+    assert.equal(await sync([{ ref: "m3", gone: true }]), 0);
+    assert.equal(s.store.isArchived(t2), false);
+
+    for (const bad of [{ messages: "x" }, { messages: [{ ref: "m1", gone: "yes" }] }, { messages: [5] }, { messages: Array(501).fill({ ref: "m1" }) }])
+      assert.equal((await s.api("POST", "/messages/sync", { channel: s.support, ...bad })).status, 400, JSON.stringify(bad).slice(0, 60));
+    const other = s.channel("other");
+    assert.ok((await s.api("GET", `/messages?channel=${other}`)).status >= 400);
+  } finally {
     await s.stop();
   }
 });

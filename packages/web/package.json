@@ -1,6 +1,6 @@
 {
   "name": "devx-web",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "private": true,
   "type": "module",
   "description": "/dev/x in the browser, for phones",
@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@devx/protocol": "1.0.0",
-    "devx": "1.10.0"
+    "devx": "1.11.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"

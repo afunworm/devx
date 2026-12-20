@@ -58,6 +58,27 @@ export interface ThreadInput {
   data?: object | null;
 }
 
+/** Something you posted, and how it stood at your side when you last said so (left out: you never did). */
+export interface Posted {
+  ref: string;
+  /** Its conversation's. */
+  thread: string;
+  /** When it was posted here. */
+  at: string;
+  gone?: boolean;
+  read?: boolean;
+}
+/** How one of them stands at your side now. All that's left out stays as it is. */
+export interface SyncInput {
+  ref: string;
+  /** Put away there: archived, deleted, moved. */
+  gone?: boolean;
+  /** Read there, which counts for everyone here. */
+  read?: boolean;
+  /** It was done from here, by your own command or `opened`: it's only noted. */
+  here?: boolean;
+}
+
 /** A conversation, as you get it with a command. */
 export interface Thread {
   ref: string;
@@ -289,6 +310,25 @@ export class Channel<State = unknown> {
   async change(ref: string, text: string | null): Promise<void> {
     const cut = text === null ? null : (splitText(text, MAX_BODY)[0] ?? "(empty)");
     await this.connector.call("POST", "/messages/change", { channel: this.id, ref, text: cut });
+  }
+
+  /** What came in lately and is here, to compare it with your side. The newest first, at most 5000. Needs "sync" in `features`. */
+  async posted(): Promise<Posted[]> {
+    return (await this.connector.call<{ messages: Posted[] }>("GET", `/messages?channel=${this.id}`)).messages;
+  }
+
+  /** Says what became of messages at your side: the chat archives, reopens and marks as read what changed. Needs "sync" in `features`. */
+  async sync(list: SyncInput[]): Promise<void> {
+    // What's still there first, so that nothing is archived because the rest of its conversation comes with the next part.
+    const all = [...list].sort((a, b) => Number(a.gone ?? false) - Number(b.gone ?? false));
+    for (let at = 0; at < all.length; ) {
+      const part: SyncInput[] = [];
+      for (let size = 0; at < all.length && part.length < 500 && size < 40_000; at++) {
+        part.push(all[at]!);
+        size += Buffer.byteLength(JSON.stringify(all[at]));
+      }
+      await this.connector.call("POST", "/messages/sync", { channel: this.id, messages: part });
+    }
   }
 
   /** Posts a file from outside, for example an attachment. Post its message first. */

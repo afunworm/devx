@@ -71,8 +71,10 @@ export interface Mailbox {
   forward(m: Forward, known: (ref: string) => void): Promise<Sent>;
   /** Moves a conversation's emails out of the inbox. How many there were. */
   move(thread: string, refs: string[], to: Place): Promise<number>;
-  /** Marks what's in the inbox of a conversation as read, or its latest email as unread. How many there were. */
-  mark(thread: string, refs: string[], read: boolean): Promise<number>;
+  /** Marks what's in the inbox of a conversation as read, or its latest email as unread. Which ones. */
+  mark(thread: string, refs: string[], read: boolean): Promise<string[]>;
+  /** What's in the inbox now, of what came in since then, and whether it's read. */
+  inbox(since: Date): Promise<Map<string, { read: boolean }>>;
   close(): Promise<void>;
 }
 

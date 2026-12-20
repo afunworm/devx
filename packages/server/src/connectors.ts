@@ -9,7 +9,7 @@ import { newConnectorToken } from "./auth.js";
 import { cleanFileName, contentTypeFor, newFileId, removeFile, saveUpload, TooLarge } from "./files.js";
 import { decrypt, encrypt } from "./key.js";
 import { cleanLine, cleanText, type PluginUser, THING_RE, withoutMentions } from "./plugins.js";
-import { fileUrl, type MessageExtra, outsideName, type Store } from "./store.js";
+import { INCOMING, fileUrl, type MessageExtra, outsideName, type Store } from "./store.js";
 
 const VERSION = 1;
 /** How long a connector may wait for something new. */
@@ -29,13 +29,18 @@ const TYPING_END_MS = 6_000;
 /** Older than that, nobody needs to know it anymore. */
 const TYPING_OLD_MS = 10_000;
 /** What this server can do, for connectors that also have to work with older ones. */
-const FEATURES = ["plain", "typing", "details", "opened", "keys", "addressed"];
+const FEATURES = ["plain", "typing", "details", "opened", "keys", "addressed", "sync"];
 const MAX_SETTINGS = 30;
 const MAX_COMMANDS = 30;
 const MAX_STATE = 32 * 1024;
 const MAX_DATA = 16 * 1024;
 const MAX_REF = 1_000;
 const MAX_EVENTS = 50;
+/** For a connector that compares its side with what's here: how far back, and how much at most. */
+const POSTED_OPEN_DAYS = 90;
+const POSTED_ARCHIVED_DAYS = 30;
+const MAX_POSTED = 5_000;
+const MAX_SYNC = 500;
 /** The line in the channel about a new conversation. */
 const MAX_PREVIEW = 160;
 const MAX_GUIDES = 10;
@@ -695,6 +700,73 @@ export class Connectors {
     return this.arrive(connectorId, channelId, thread, ref, outside, text, (id, extra) => this.store.addMessage(id, connectorId, text, "text", null, undefined, extra), { of, files });
   }
 
+  /** What came in from outside lately, the newest first, and how it stood there when the connector last said so. */
+  private posted(connectorId: number, channel: number): { messages: object[] } {
+    const channelId = this.ownChannel(connectorId, channel);
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    const rows = this.db
+      .prepare(
+        `SELECT r.ref, t.ref AS thread, i.created_at AS at, r.gone, r.read
+         FROM connector_threads t CROSS JOIN conversations c ON c.id = t.conversation_id CROSS JOIN messages i ON i.conversation_id = c.id CROSS JOIN connector_refs r ON r.message_id = i.id
+         WHERE t.channel_id = ? AND (c.archived_at IS NULL OR c.archived_at >= ?) AND i.created_at >= ? AND ${INCOMING} ORDER BY i.id DESC LIMIT ${MAX_POSTED}`,
+      )
+      .all(channelId, ago(POSTED_ARCHIVED_DAYS), ago(POSTED_OPEN_DAYS)) as { ref: string; thread: string; at: string; gone: number | null; read: number | null }[];
+    return { messages: rows.map(({ gone, read, ...r }) => ({ ...r, ...(gone === null ? {} : { gone: gone === 1 }), ...(read === null ? {} : { read: read === 1 }) })) };
+  }
+
+  /**
+   * How messages stand outside now: put away there, or read. Only changes do something here, so nobody's work is undone by hearing
+   * the same again. `here`: it was done from here, so it's noted and nothing else.
+   */
+  private sync(connectorId: number, body: Obj): { changed: number } {
+    const channelId = this.ownChannel(connectorId, body.channel);
+    if (!Array.isArray(body.messages) || body.messages.length > MAX_SYNC) bad(`messages must be a list, at most ${MAX_SYNC} at once`);
+    const list = (body.messages as unknown[]).map((m) => {
+      if (!isObject(m)) return bad("messages must be objects with a ref");
+      for (const key of ["gone", "read", "here"]) if (m[key] !== undefined && typeof m[key] !== "boolean") bad(`${key} must be true or false`);
+      return { ref: this.ref(m.ref), gone: m.gone as boolean | undefined, read: m.read as boolean | undefined, here: m.here === true };
+    });
+    const find = this.db.prepare(
+      `SELECT r.gone, r.read, i.id, i.conversation_id AS thread, (SELECT MAX(s.message_id) FROM connector_seen s WHERE s.conversation_id = i.conversation_id) AS seen
+       FROM connector_refs r JOIN messages i ON i.id = r.message_id JOIN connector_threads t ON t.conversation_id = i.conversation_id WHERE r.channel_id = ? AND r.ref = ? AND ${INCOMING}`,
+    );
+    const save = this.db.prepare("UPDATE connector_refs SET gone = ?, read = ? WHERE channel_id = ? AND ref = ?");
+    const threads = new Map<number, { left?: true; back?: true; read?: true; unread?: true }>();
+    const changed = new Set<number>();
+    this.db.transaction(() => {
+      for (const { ref, gone, read, here } of list) {
+        const was = find.get(channelId, ref) as { gone: number | null; read: number | null; id: number; thread: number; seen: number | null } | undefined;
+        if (!was) continue; // deleted here, or never posted
+        save.run(gone === undefined ? was.gone : Number(gone), read === undefined ? was.read : Number(read), channelId, ref);
+        if (here) continue;
+        const t = threads.get(was.thread) ?? {};
+        threads.set(was.thread, t);
+        if (gone && was.gone !== 1) t.left = true;
+        if (gone === false && was.gone === 1) t.back = true;
+        // Said for the first time: if someone here has read it, that may be why it's read there
+        if (read && was.read !== 1 && !(was.read === null && (was.seen ?? 0) >= was.id)) t.read = true;
+        if (read === false && was.read === 1) t.unread = true;
+      }
+      for (const [id, t] of threads) {
+        const now = this.db
+          .prepare(
+            `SELECT c.archived_at IS NOT NULL AS archived, t.pinned, t.assignee_id AS assignee,
+                    EXISTS (SELECT 1 FROM messages i JOIN connector_refs r ON r.message_id = i.id WHERE i.conversation_id = c.id AND r.gone = 0) AS there,
+                    EXISTS (SELECT 1 FROM messages i JOIN connector_refs r ON r.message_id = i.id WHERE i.conversation_id = c.id AND r.gone IS NOT 1 AND r.read = 0) AS unread
+             FROM conversations c JOIN connector_threads t ON t.conversation_id = c.id WHERE c.id = ?`,
+          )
+          .get(id) as { archived: number; pinned: number; assignee: number | null; there: number; unread: number };
+        if (t.read && !now.unread) (this.store.seeThreadForAll(id, channelId), changed.add(id));
+        else if (t.unread) (this.store.unseeThreadForAll(id), changed.add(id));
+        if (t.back && now.archived) (this.store.setArchived(id, false), changed.add(id));
+        // Pinned, or someone's: they still want it here
+        else if (t.left && !now.archived && !now.there && !now.pinned && now.assignee === null) (this.store.setArchived(id, true), changed.add(id));
+      }
+    })();
+    for (const id of changed) this.host.push(id);
+    return { changed: changed.size };
+  }
+
   /** It was changed or deleted (text null) at the other side. */
   private change(connectorId: number, body: Obj) {
     const channelId = this.ownChannel(connectorId, body.channel);
@@ -862,10 +934,12 @@ export class Connectors {
       return this.me(connectorId);
     }
     if (p === "/events" && method === "GET") return this.poll(url, req, connectorId);
+    if (p === "/messages" && method === "GET") return this.posted(connectorId, Number(url.searchParams.get("channel")));
     if (method === "POST") {
       const m = /^\/events\/(\d{1,15})$/.exec(p);
       if (m) return this.finish(connectorId, Number(m[1]), await object());
       if (p === "/messages") return this.message(connectorId, await object());
+      if (p === "/messages/sync") return this.sync(connectorId, await object());
       if (p === "/messages/change") return this.change(connectorId, await object());
       if (p === "/files") return this.file(req, url, connectorId);
       if (p === "/typing") return this.typingThere(connectorId, await object());

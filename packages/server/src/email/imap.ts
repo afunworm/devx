@@ -83,6 +83,8 @@ export class ImapMailbox implements Mailbox {
   private connecting: Promise<ImapFlow> | null = null;
   private closed = false;
   private folders: ListResponse[] = [];
+  /** The emails in the inbox by their number there. It never changes, so each is looked up once. */
+  private refs: { validity: string; byUid: Map<number, string> } = { validity: "", byUid: new Map() };
 
   constructor(private readonly o: ImapOptions) {}
 
@@ -245,14 +247,46 @@ export class ImapMailbox implements Mailbox {
     return [...uids].sort((a, b) => a - b);
   }
 
-  async mark(thread: string, refs: string[], read: boolean): Promise<number> {
+  /** Their refs, as `parseMail` makes them. The inbox has to be open. */
+  private async refsOf(client: ImapFlow, uids: number[]): Promise<Map<number, string>> {
+    const box = client.mailbox;
+    if (!box) throw new Error("Can't open INBOX");
+    const validity = String(box.uidValidity);
+    if (this.refs.validity !== validity) this.refs = { validity, byUid: new Map() };
+    const { byUid } = this.refs;
+    const heads: { uid: number; head: Buffer }[] = [];
+    const missing = uids.filter((u) => !byUid.has(u));
+    for (let i = 0; i < missing.length; i += 500)
+      for await (const m of client.fetch(missing.slice(i, i + 500), { uid: true, headers: ["message-id"] }, { uid: true })) heads.push({ uid: m.uid, head: m.headers ?? Buffer.alloc(0) });
+    for (const { uid, head } of heads) byUid.set(uid, bare((await simpleParser(head, PARSE)).messageId) || `INBOX ${validity} ${uid}`);
+    return new Map(uids.flatMap((u) => (byUid.has(u) ? [[u, byUid.get(u)!]] : [])));
+  }
+
+  async inbox(since: Date): Promise<Map<string, { read: boolean }>> {
+    return this.inFolder("INBOX", async (client) => {
+      await client.noop();
+      const found = await client.search({ since }, { uid: true });
+      // "false" is how the library says that it failed: that mustn't look like an empty inbox.
+      if (!found) throw new Error("The mail server didn't say what's in the inbox");
+      const unread = found.length ? await client.search({ since, seen: false }, { uid: true }) : [];
+      if (!unread) throw new Error("The mail server didn't say what's unread");
+      const un = new Set(unread);
+      const all = new Map<string, { read: boolean }>();
+      for (const [uid, ref] of await this.refsOf(client, found)) all.set(ref, { read: !un.has(uid) && (all.get(ref)?.read ?? true) });
+      const here = new Set(found);
+      for (const uid of this.refs.byUid.keys()) if (!here.has(uid)) this.refs.byUid.delete(uid);
+      return all;
+    });
+  }
+
+  async mark(thread: string, refs: string[], read: boolean): Promise<string[]> {
     return this.inFolder("INBOX", async (client) => {
       const all = await this.conversation(client, thread, refs);
       const uids = read ? all : all.slice(-1);
-      if (!uids.length) return 0;
+      if (!uids.length) return [];
       const done = read ? await client.messageFlagsAdd(uids, ["\\Seen"], { uid: true }) : await client.messageFlagsRemove(uids, ["\\Seen"], { uid: true });
       if (!done) throw new Error("The mail server didn't change them");
-      return uids.length;
+      return [...(await this.refsOf(client, uids)).values()];
     });
   }
 

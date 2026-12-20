@@ -1,7 +1,7 @@
 // The email connector: each channel is a mailbox, each thread a conversation. It uses /dev/x only through devx/connector, like
 // anyone's connector could.
 import { setTimeout as sleep } from "node:timers/promises";
-import { ApiError, type Channel, Connector, type ConnectorOptions, type Run, type RunResult, type ThreadInput } from "devx/connector";
+import { ApiError, type Channel, Connector, type ConnectorOptions, type Run, type RunResult, type SyncInput, type ThreadInput } from "devx/connector";
 import { about, commands, settings } from "./describe.js";
 import { type GraphOptions, GraphMailbox } from "./graph.js";
 import { type ImapOptions, ImapMailbox } from "./imap.js";
@@ -11,6 +11,8 @@ const CHECK_MS = 20_000;
 const DAY_MS = 86_400_000;
 const MAX_DAYS = 30;
 const MAX_WAIT_MS = 5 * 60_000;
+/** Every how many checks the whole inbox is compared. */
+const FOLLOW_EVERY = 3;
 /** One failed check can be anything. After this many it's worth telling people. */
 const FAILS = 3;
 /** More than fit in what's kept with a thread. Leaving some out silently would be worse than not offering it. */
@@ -70,6 +72,12 @@ class Desk {
   private readonly ours = new Set<string>();
   private readonly ending = new AbortController();
   private loop: Promise<void> = Promise.resolve();
+  private followAt = 0;
+  /** Not in the inbox, at the last look. Only what's missing twice is gone: one odd answer mustn't archive everything. */
+  private missing = new Set<string>();
+  /** Emails being changed from here right now, and how often that happened: a look at the inbox meanwhile says nothing sure. */
+  private changing = 0;
+  private changes = 0;
 
   constructor(
     private readonly channel: Channel,
@@ -127,6 +135,50 @@ class Desk {
     if (this.channel.state === null) await this.news();
     await this.earlier();
     await this.news();
+    await this.follow();
+  }
+
+  /** What people did in the mailbox itself: put away, brought back, read. The chat has the rest of the rules (its docs: "Put away at your side"). */
+  private async follow(): Promise<void> {
+    const how = this.channel.settings["follow-mailbox"] ?? "all";
+    if (how === "no" || Date.now() < this.followAt || this.changing || this.ending.signal.aborted) return;
+    const { changes } = this;
+    const posted = await this.channel.posted();
+    const refs = new Set(posted.map((m) => m.ref));
+    // "<email>#1" and "<email>#text" are its files
+    const mails = posted.filter((m) => !refs.has(m.ref.replace(/#(\d+|text)$/, "")) || !/#(\d+|text)$/.test(m.ref));
+    this.followAt = Date.now() + FOLLOW_EVERY * this.checkMs;
+    if (!mails.length) return;
+    // It may have come in long before it was posted: see days-back
+    const inbox = await this.box.inbox(new Date(Math.min(...mails.map((m) => Date.parse(m.at))) - (MAX_DAYS + 1) * DAY_MS));
+    if (this.changing || this.changes !== changes) return void (this.followAt = 0);
+    // If every email counts as read once it's here, that says nothing
+    const reads = how === "all" && this.channel.settings["mark-read"] !== "always";
+    const missing = new Set<string>();
+    const list: SyncInput[] = [];
+    for (const m of mails) {
+      const there = inbox.get(m.ref);
+      if (there) {
+        const now = { ...(m.gone !== false ? { gone: false } : {}), ...(reads && m.read !== there.read ? { read: there.read } : {}) };
+        if (Object.keys(now).length) list.push({ ref: m.ref, ...now });
+      } else if (!m.gone) {
+        if (this.missing.has(m.ref)) list.push({ ref: m.ref, gone: true });
+        else missing.add(m.ref);
+      }
+    }
+    this.missing = missing;
+    if (missing.size) this.followAt = 0;
+    await this.channel.sync(list);
+  }
+
+  private async change<T>(f: () => Promise<T>): Promise<T> {
+    this.changing++;
+    try {
+      return await f();
+    } finally {
+      this.changing--;
+      this.changes++;
+    }
   }
 
   /** The last days, if somebody wants them, now or later. Stopped halfway, it starts again: the chat has each email only once. */
@@ -179,7 +231,11 @@ class Desk {
         await this.channel.message({ ref, of: m.ref, from, how, text: `📎 ${f.name.slice(0, 200)} isn't here, only in the mailbox: ${err.message}`, thread: { ref: into } });
       }
     }
-    if (shown && !m.out && this.channel.settings["mark-read"] === "always") await m.markRead().catch((err: Error) => this.log(`${this.channel.name}: couldn't mark an email as read: ${err.message}`));
+    if (shown && !m.out && this.channel.settings["mark-read"] === "always")
+      await this.change(async () => {
+        await m.markRead();
+        await this.channel.sync([{ ref: m.ref, read: true, here: true }]);
+      }).catch((err: Error) => this.log(`${this.channel.name}: couldn't mark an email as read: ${err.message}`));
   }
 
   private signed(text: string, user: string): string {
@@ -277,11 +333,16 @@ class Desk {
   }
 
   async mark(thread: { ref: string; data: unknown }, read: boolean): Promise<number> {
-    return this.box.mark(thread.ref, (thread.data as Data | null)?.refs ?? [], read);
+    return this.change(async () => {
+      const refs = await this.box.mark(thread.ref, (thread.data as Data | null)?.refs ?? [], read);
+      // Whoever did it here did it for themselves
+      await this.channel.sync(refs.map((ref) => ({ ref, read, here: true })));
+      return refs.length;
+    });
   }
 
   async move(thread: { ref: string; data: unknown }, to: Place): Promise<number> {
-    return this.box.move(thread.ref, (thread.data as Data | null)?.refs ?? [], to);
+    return this.change(() => this.box.move(thread.ref, (thread.data as Data | null)?.refs ?? [], to));
   }
 }
 

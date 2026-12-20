@@ -259,11 +259,23 @@ export class GraphMailbox implements Mailbox {
     await this.call("PATCH", `/messages/${encodeURIComponent(id)}`, { isRead });
   }
 
-  async mark(thread: string, _refs: string[], read: boolean): Promise<number> {
+  async inbox(since: Date): Promise<Map<string, { read: boolean }>> {
+    const query = new URLSearchParams({ $filter: `receivedDateTime ge ${since.toISOString()}`, $orderby: "receivedDateTime asc", $select: "id,isRead", $top: "1000" });
+    const all = new Map<string, { read: boolean }>();
+    let next: string | undefined = `/mailFolders/inbox/messages?${query}`;
+    while (next) {
+      const page: { value: { id: string; isRead?: boolean }[]; "@odata.nextLink"?: string } = await this.call("GET", next);
+      for (const m of page.value) all.set(m.id, { read: !!m.isRead });
+      next = page["@odata.nextLink"];
+    }
+    return all;
+  }
+
+  async mark(thread: string, _refs: string[], read: boolean): Promise<string[]> {
     const all = await this.conversation(thread);
     const some = read ? all : all.slice(-1);
     for (const m of some) await this.setRead(m.id, read);
-    return some.length;
+    return some.map((m) => m.id);
   }
 
   /** A conversation's emails in the inbox, oldest first. Sorted here: Microsoft can't do both at once. */

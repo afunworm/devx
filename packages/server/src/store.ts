@@ -300,6 +300,8 @@ const MIGRATIONS: string[] = [
   `,
   // v20: each user's own function keys. JSON, see KeyMap
   `ALTER TABLE users ADD COLUMN keys TEXT;`,
+  // v21: how what came in stands outside, as its connector said last (POST /messages/sync). NULL: it never said.
+  `ALTER TABLE connector_refs ADD COLUMN gone INTEGER; ALTER TABLE connector_refs ADD COLUMN read INTEGER;`,
 ];
 
 /** A database with a higher one is from a newer server. */
@@ -496,7 +498,7 @@ const BOT_SEES = `EXISTS (
     AND (bc.type = 'dm' OR bc.parent_id IS NOT NULL OR m.id > bm.reads_all_from OR (m.plugin IS NULL AND mentions(m.body, b.username))))))`;
 
 /** Messages `i` that someone outside wrote to us. */
-const INCOMING = "i.kind <> 'system' AND i.outside IS NOT NULL AND json_extract(i.outside, '$.how') IS NULL";
+export const INCOMING = "i.kind <> 'system' AND i.outside IS NOT NULL AND json_extract(i.outside, '$.how') IS NULL";
 
 /** A channel's line about a conversation from outside that's archived, or that has a later line. */
 const hiddenLine = (m: string) => `(${m}.thread_id IS NOT NULL AND ${m}.kind <> 'system' AND EXISTS (
@@ -1274,6 +1276,16 @@ export class Store {
   }
   unseeThread(conversationId: number, userId: number): void {
     this.db.prepare("DELETE FROM connector_seen WHERE conversation_id = ? AND user_id = ?").run(conversationId, userId);
+  }
+  /** It was read outside, by whoever takes care of it there: that counts for everyone here. */
+  seeThreadForAll(conversationId: number, channelId: number): void {
+    const last = this.db.prepare(`SELECT MAX(i.id) FROM messages i WHERE i.conversation_id = ? AND ${INCOMING}`).pluck().get(conversationId) as number | null;
+    if (last === null) return;
+    for (const id of this.memberIds(channelId)) if (!this.isBot(id)) this.seeThread(conversationId, id);
+    for (const id of this.memberIds(conversationId)) if (!this.isBot(id)) this.markRead(conversationId, id, last);
+  }
+  unseeThreadForAll(conversationId: number): void {
+    this.db.prepare("DELETE FROM connector_seen WHERE conversation_id = ?").run(conversationId);
   }
   /** Someone who read it isn't in it, so nothing new in it would reach them. */
   readerLeft(conversationId: number, channelId: number): boolean {

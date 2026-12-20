@@ -20,6 +20,7 @@ export const settings: Setting[] = [
   { name: "sender-name", about: "the name people outside see", example: "Acme Support", when: { provider: IMAP } },
   { name: "signature", about: "below each email; {user} is who sent it, \\n a new line", example: "Regards, {user}\\nAcme Support" },
   { name: "mark-read", about: "when an email counts as read in the mailbox", choices: ["opened", "answered", "always", "never"], default: "opened" },
+  { name: "follow-mailbox", about: "what you do with emails in the mailbox itself also happens here. all: archived, deleted or moved out of the inbox, back in it, read and unread. moved: not whether they're read", choices: ["all", "moved", "no"], default: "all" },
   { name: "days-back", about: "also bring in emails of the last days, up to 30", example: "3" },
   { name: "archive", about: "whether /archive also archives the emails in the mailbox; it does if this isn't set", choices: ["yes", "no"], default: "yes" },
 ];

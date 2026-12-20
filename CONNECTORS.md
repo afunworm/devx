@@ -107,7 +107,8 @@ What the library does for you:
 - A command's `run` gets `{ channel, thread, text, user, file, again }`. Throw an `Error` if it didn't work: its message is shown to the person, so make it one they can use, without secrets in it.
 - `typing({ channel, thread, user, on })` and `channel.typing(threadRef, name, on)`: who's typing, both ways. See "Live chat".
 - `opened({ channel, thread, user })`: someone here read what came in, so you can mark it as read at your side. Once for each person, until something new comes in (/dev/x 1.4 or newer; older servers never call it).
-- `connector.features`: what this chat server can do, like `["plain", "typing", "details", "opened", "keys", "addressed"]`. Empty on servers older than 2.14.
+- `connector.features`: what this chat server can do, like `["plain", "typing", "details", "opened", "keys", "addressed", "sync"]`. Empty on servers older than 2.14.
+- `channel.posted()` and `channel.sync(list)`: when things are put away or read at your side. See "Put away at your side".
 - `archived({ channel, thread, archived, user })`: someone archived a thread, or reopened it by writing in it. Return `{ note: "…" }` to say something in the thread. If it throws, that person is told why (both from 2.16 on).
 
 `examples/form-connector.mjs` in the package is a larger one: a contact form with `/reply`, `/assign` and `/pin`.
@@ -193,6 +194,18 @@ A command with `sends` in a thread shows in the thread at once, as "sending", th
 - Without `thread`, a message goes into the channel itself. For feeds and alerts.
 - An `@name` in what you post mentions nobody.
 
+## Put away at your side
+
+When people archive, delete or read something at your side (in the mailbox itself, say), the chat can follow. Optional, /dev/x **1.11 or newer**: `"sync"` in `connector.features`.
+
+- `channel.posted()` (HTTP `GET /api/connector/messages?channel=7`): what came in from outside lately, the newest first: `[{"ref", "thread", "at", "gone", "read"}]`. Up to 90 days back, from threads that are open or were archived in the last 30 days, at most 5000. `gone` and `read` are what you said last, left out if you never did.
+- `channel.sync([{ ref, gone, read }])` (HTTP `POST /api/connector/messages/sync` with `{"channel", "messages"}`, at most 500 at once; the library splits them for you): how they stand now. Leave out what you don't know. The answer is `{"changed": n}`, the conversations that changed here.
+- Say only what changed since `posted()`: the chat acts on changes only, so saying the same again undoes nobody's work here.
+- `gone: true` for each message: once none of a thread's messages is there anymore as far as you said, it's archived here. Unless it's pinned or someone's. `gone: false` for one of them reopens it. So also say `gone: false` for what's still there.
+- `read: true`: it counts as read here for everyone, unless you said another message of the thread is still unread. `read: false`: unread again for everyone.
+- `here: true`: you did it because of something here, like a command or `opened`. It's only noted, so it isn't done here a second time.
+- Be careful with "not there": an answer that's empty because something failed would archive everything. The email connector only says `gone` for what's missing twice in a row.
+
 ## Live chat
 
 Two things for conversations that go back and forth quickly. Both need a chat server of version **2.14 or newer**, and both are optional.
@@ -248,7 +261,7 @@ The answer has your channels. `GET /api/connector` gives the same again:
 
 ```
 {"v": 1, "name": "email", "leftOut": [], "maxText": 4000, "maxFileBytes": 52428800,
- "features": ["plain", "typing", "details", "opened", "keys", "addressed"],
+ "features": ["plain", "typing", "details", "opened", "keys", "addressed", "sync"],
  "channels": [{"id": 7, "type": "channel", "name": "support", "ready": true, "state": null,
                "settings": {"host": "mail.acme.com", "password": "…"}}]}
 ```
@@ -284,6 +297,7 @@ Ask again right away, always. A connector that isn't asking counts as not runnin
 
 The answer is `{"id", "thread", "ref"}`: `ref` is the thread's, and not always the one you sent (see `answers`). `"repeated": true`: it was here already.
 
+- `GET /api/connector/messages?channel=7` and `POST /api/connector/messages/sync`: see "Put away at your side".
 - `POST /api/connector/messages/change` with `{"channel", "ref", "text"}`: it was changed there. `"text": null`: deleted.
 - `POST /api/connector/files?channel=7&thread=…&ref=…&name=photo.jpg&from=Jane%20Doe&address=…&of=…`: a file. The body is the file itself. The thread must exist.
 - `POST /api/connector/threads` with `{"channel", "ref", …}`: change a thread without a message.
@@ -325,6 +339,7 @@ The one that comes with /dev/x uses only what's on this page. What it does, for 
 - It reads the "Sent" folder too, with `how: "out"`, so answers from a phone show up. What it sent itself it returned as `ref`, so that isn't posted again.
 - What's needed to answer is in the thread's `data`, and who gets it in `to`, with their addresses: a name alone can say anything.
 - It posts the text, without the earlier emails quoted below it. If that's in doubt, all of it. It never loads pictures or links.
+- It looks at the inbox every minute or so, and tells the chat what was archived, deleted, moved, read or unread there (`follow-mailbox`).
 - Commands: `/reply`, `/replyall`, `/replyfile`, `/forward`, `/recipients`, `/compose`, `/assign`, `/pin`, `/unpin`, `/markread`, `/markunread`, `/trash`, `/spam`.
 
 ## Another chat or a help desk
