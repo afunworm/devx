@@ -17,9 +17,9 @@ import { downloadGiphy, gifName } from "../gif.js";
 import { openImage, pickGif } from "../viewer.js";
 import { LineInput } from "./LineInput.js";
 import { cutTo, displayWidth, lastRows } from "../format.js";
-import { buildItems } from "../items.js";
+import { buildItems, type Item } from "../items.js";
 import { people, write } from "../people.js";
-import { MessagePane, nameWidth, topScroll, windowItems, itemRows } from "./MessagePane.js";
+import { MessagePane, nameWidth, overflow, topScroll, windowItems, itemRows } from "./MessagePane.js";
 import { Sidebar, serverColor, type Choosing } from "./Sidebar.js";
 import { Page } from "./Page.js";
 import { PanelView } from "./PanelView.js";
@@ -236,6 +236,8 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
   const [choosing, setChoosing] = useState<Choosing | null>(null);
   const tops = useRef(new Map<number, number>());
   const [scroll, setScroll] = useState(0);
+  /** A message taller than the pane, scrolled through: how many of its rows are hidden below. */
+  const [lift, setLift] = useState<{ key: string; rows: number } | null>(null);
   /** What /search found is on screen. */
   const results = !switcher && model.results?.open ? model.results : null;
   const panel = switcher ? null : model.panel;
@@ -353,6 +355,9 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
   const nameW = nameWidth(items, model.bots);
   const maxScroll = topScroll(items, mainW, paneH, nameW, model.bots);
   const shown = windowItems(items, Math.min(scroll, maxScroll), mainW, paneH, nameW, model.bots);
+  const tallBy = (list: Item[]) => (list.length === 1 ? overflow(list[0]!, mainW, paneH, nameW, model.bots) : 0);
+  const tall = tallBy(shown);
+  const cut = tall && lift?.key === shown[0]!.key ? Math.min(lift.rows, tall) : 0;
 
   // A search result that was just opened: into view, with what came after it below.
   const { hit } = model;
@@ -373,6 +378,9 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
   const scrollBy = (delta: number) => {
     const next = Math.max(0, Math.min(maxScroll, scroll + delta));
     setScroll(next);
+    // Down to a message taller than the pane: from its beginning
+    const then = windowItems(items, next, mainW, paneH, nameW, model.bots);
+    setLift(delta < 0 && tallBy(then) ? { key: then[0]!.key, rows: tallBy(then) } : null);
     // Near the top of what's loaded: fetch older messages.
     if (delta > 0 && model.current !== null && items.length - next - shown.length < step * 2) void model.loadOlder(model.current);
   };
@@ -440,13 +448,14 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
     if (key.meta && key.downArrow) return move(1);
     if (key.meta && /^[1-9]$/.test(ch)) return switchTo(() => hub.goTo(Number(ch) - 1));
     if (page) return; // the rest is for the page itself
-    if (key.pageUp) return scrollBy(step);
-    if (key.pageDown) return scrollBy(-step);
+    // Through a message taller than the pane first, keeping one row
+    if (key.pageUp) return cut < tall ? setLift({ key: shown[0]!.key, rows: Math.min(tall, cut + Math.max(1, paneH - 1)) }) : scrollBy(step);
+    if (key.pageDown) return cut > 0 ? setLift({ key: shown[0]!.key, rows: Math.max(0, cut - Math.max(1, paneH - 1)) }) : scrollBy(-step);
     if (key.escape && model.hit) {
       setScroll(0);
       return model.backToResults();
     }
-    if (key.escape) return scroll > 0 ? setScroll(0) : model.hideNotes();
+    if (key.escape) return scroll > 0 || cut ? (setScroll(0), setLift(null)) : model.hideNotes();
   });
 
   const submit = (v: string) => {
@@ -587,7 +596,7 @@ function Chat({ hub, session, chat: { api, model, linkBase }, imageMode }: ChatP
             {!showSidebar && unreadElsewhere ? <Text color={theme.unread}>{`  (${unreadElsewhere} other${unreadElsewhere > 1 ? "s" : ""} unread, Tab)`}</Text> : null}
             <Dim>{sub ? ` — ${sub}` : ""}</Dim>
           </Text>
-          <MessagePane model={model} items={shown} width={mainW} height={paneH} linkBase={linkBase} numbers={model.numbers(input)} marked={hit?.messageId} />
+          <MessagePane model={model} items={shown} width={mainW} height={paneH} linkBase={linkBase} numbers={model.numbers(input)} marked={hit?.messageId} cut={cut} />
           {liveRows.map((row, i) => (
             <Text key={i} wrap="truncate">
               <Text color={theme.accent}>│ </Text>

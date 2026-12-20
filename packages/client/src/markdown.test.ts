@@ -77,6 +77,8 @@ test("which messages are formatted, and what a notification says", () => {
   assert.equal(blocksOf(m({ username: "mary" }), bots)![0]!.kind, "text");
   for (const over of [{ plugin: "p" }, { outside: { name: "Jane" }, threadId: 2 }, { out: { to: "Jane" } }, { kind: "system" }]) assert.equal(blocksOf(m(over), bots), null);
   assert.equal(blocksOf(m({ username: "Jane ⇄", outside: { name: "Jane" } }), bots)![0]!.kind, "heading", "an email");
+  assert.ok(layout(parseMarkdown("### Archived\n\ntext", true)!, 40)[0]!.every((s) => s.heading && s.bold), "a heading gets its color");
+  assert.deepEqual(layout(parseMarkdown("a **b**\n\nc", false)!, 40).map((r) => r.length), [2, 0, 1], "a blank line between paragraphs stays");
   assert.equal(withoutMarks("## Done\n- **3** files\n| a | b |\n|-|-|\n| 1 | 2 |", true), "Done\n• 3 files\na, b\n1, 2");
 });
 

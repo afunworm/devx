@@ -9,6 +9,7 @@ import { detailLines, displayWidth, formatTime, linkify, outMarks, rowsFor, shor
 import { blocksOf, layout, type Block, type Span } from "../markdown.js";
 import { Link } from "./Link.js";
 import { Dim, Hint, useTheme } from "./theme.js";
+import { headingColor } from "../themes.js";
 
 const TIME_W = 5;
 
@@ -66,10 +67,19 @@ export function itemRows(item: Item, width: number, nameW: number, bots: Bots = 
       {
         const w = bodyWidth(width, nameW);
         const blocks = blocksOf(item.m, bots);
-        if (blocks) return formattedRows(item.m, blocks, w).length;
+        if (blocks) return aboveText(item.m).reduce((n, t) => n + rowsFor(t, w), 0) + formattedRows(item.m, blocks, w).length;
         return [...aboveText(item.m), bodyText(item.m)].reduce((n, t) => n + rowsFor(t, w), 0);
       }
   }
+}
+
+/**
+ * How many rows of this message don't fit in the pane, if it can be scrolled through: only one with formatting, whose rows are
+ * known. Others show their end.
+ */
+export function overflow(item: Item, width: number, height: number, nameW: number, bots: Bots = new Set()): number {
+  if (item.kind !== "msg" || item.m.kind !== "text" || !blocksOf(item.m, bots)) return 0;
+  return Math.max(0, itemRows(item, width, nameW, bots) - height);
 }
 
 /** Names in a plugin's answer mention nobody. */
@@ -129,7 +139,7 @@ function Formatted({ rows, me, users }: { rows: Span[][]; me: string; users: Rea
   return (
     <>
       {rows.map((row, r) => (
-        <Text key={r} wrap="truncate" color={theme.text}>
+        <Text key={r} wrap="truncate" color={theme.text} bold={!!row[0]?.heading}>
           {row.length ? null : " "}
           {row.map((s, i) =>
             s.url ? (
@@ -141,7 +151,7 @@ function Formatted({ rows, me, users }: { rows: Span[][]; me: string; users: Rea
                 {s.text}
               </Dim>
             ) : (
-              <Text key={i} bold={!!s.bold} italic={!!s.italic} color={s.code ? theme.accent : undefined}>
+              <Text key={i} bold={!!s.bold} italic={!!s.italic} color={s.code ? theme.accent : s.heading ? headingColor(theme) : undefined}>
                 {s.code ? s.text : <Names text={s.text} me={me} users={users} />}
               </Text>
             ),
@@ -220,9 +230,11 @@ interface Props {
   numbers: Map<number, number> | null;
   /** The message someone searched for. */
   marked?: number;
+  /** Rows of the last message that are hidden below, while it's scrolled through (`overflow`). */
+  cut?: number;
 }
 
-export function MessagePane({ model, items, width, height, linkBase, numbers, marked }: Props) {
+export function MessagePane({ model, items, width, height, linkBase, numbers, marked, cut = 0 }: Props) {
   const theme = useTheme();
   const nameW = nameWidth(items, model.bots);
   return (
@@ -230,7 +242,10 @@ export function MessagePane({ model, items, width, height, linkBase, numbers, ma
       {items.length === 0 ? (
         <Dim>{model.current === null ? "No conversations." : model.isLoaded(model.current) ? "No messages yet. Say hi 👋" : "Loading…"}</Dim>
       ) : (
-        items.map((item) => {
+        // Nothing may shrink: Ink would then draw rows of a message that doesn't fit on top of each other
+        items.map((item, at) => (
+          <Box key={item.key} flexShrink={0} flexDirection="column">
+            {(() => {
           switch (item.kind) {
             case "day": {
               const label = ` ${item.label} `;
@@ -314,7 +329,7 @@ export function MessagePane({ model, items, width, height, linkBase, numbers, ma
                         {!m.file.expired && VIEWABLE.test(m.file.contentType) ? <Hint>{"  /view"}</Hint> : null}
                       </Text>
                     ) : blocks ? (
-                      <Formatted rows={formattedRows(m, blocks, bodyWidth(width, nameW))} me={model.me} users={m.outside ? NOBODY : model.users} />
+                      <Formatted rows={formattedRows(m, blocks, bodyWidth(width, nameW)).slice(0, at === items.length - 1 && cut ? -cut : undefined)} me={model.me} users={m.outside ? NOBODY : model.users} />
                     ) : (
                       <Body text={m.body} me={model.me} users={m.plugin || m.out || m.outside ? NOBODY : model.users} edited={!!m.editedAt && !m.out} out={outMarks(m)} plugin={m.plugin} links={m.plugin ? m.links : undefined} />
                     )}
@@ -323,7 +338,9 @@ export function MessagePane({ model, items, width, height, linkBase, numbers, ma
               );
             }
           }
-        })
+            })()}
+          </Box>
+        ))
       )}
     </Box>
   );

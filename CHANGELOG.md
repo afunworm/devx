@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.11.2 (2026-12-20)
+
+- **Long emails and bot answers look right in the terminal:** when one was taller than the screen, some of its lines were drawn on top of each other, and lines lost their first letter. PgUp and PgDn now also scroll through a message like that, so you can read its beginning.
+- **Headings in messages have their own color**, in the terminal and the web app.
+
 ## 1.11.1 (2026-12-20)
 
 - **Markdown in emails is formatted now**, in the terminal and the web app: headings, bold, lists, quotes, code, tables and links, which always show their real address. The same goes for anything else a connector brings in. What you send is still shown as you typed it, because that's what they get.

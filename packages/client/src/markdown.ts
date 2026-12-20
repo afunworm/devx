@@ -13,6 +13,8 @@ export interface Span {
   url?: string;
   /** Not from the message: "(edited)", "team only:", the lines of a table. */
   dim?: boolean;
+  /** In a heading: it gets the theme's color for those. */
+  heading?: boolean;
 }
 export type Block =
   | { kind: "text" | "heading" | "quote"; spans: Span[] }
@@ -334,7 +336,7 @@ export function layout(blocks: Block[], width: number, before?: Span, after?: Sp
       case "text":
         return void rows.push(...wrapSpans([...(before && !i ? [before] : []), ...b.spans, ...more], w));
       case "heading":
-        return void rows.push(...wrapSpans([...b.spans.map((s) => ({ ...s, bold: true })), ...more], w));
+        return void rows.push(...wrapSpans([...b.spans.map((s) => ({ ...s, bold: true, heading: true })), ...more], w));
       case "quote":
         return hang({ text: "│ ", dim: true }, [...b.spans, ...more], true);
       case "item":
