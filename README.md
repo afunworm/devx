@@ -233,7 +233,7 @@ Lists and help open on their own screen. You can type below it, and it stays unt
 | `/channels clear #name` | admins: delete everything in a channel, for everyone: messages, files and threads. Nothing stays in their place. It says how much that is and asks first; there's no undo |
 | `/settings` | a panel with everything you can change: theme, notifications, this channel; for admins also the server, connectors and plugins. ↑↓ move, Space or ←→ choose, Enter types, Ctrl+S saves all of it, Tab shows how to set it up, Esc goes back |
 | `/channels info [#name]`, `/groups`, `/threads`, `/users`, `/bots`, `/servers info [name]` | all there is to know about one: people, messages, files, bots, dates, for servers also version, SSH fingerprint and uploads. Without a name: the open one. Admins also: `/plugins info name`, `/connectors info [name]`, and more about people and servers |
-| `/keys configure`, `/keys` | what F1 to F12 do (not F11, which terminals take themselves): any command, everywhere or only in one channel. Kept on the server with your account. F1 is help; in channels with a connector F4 is `/next` and F8 `/archive next`, and with email F6 `/markread`. With several servers F10 is `/servers next` and F12 `/servers all`. `off` turns one off. Several on one key: `/markread && /archive next` does one after the other, and stops if one doesn't work. In the web app they're also buttons |
+| `/keys configure`, `/keys` | what F1 to F12 do (not F11, which terminals take themselves): any command, everywhere or only in one channel. Kept on the server with your account. F1 is help; in channels with a connector F2 is `/open 1`, F3 `/previous`, F4 `/next` and F6 `/archive next`, and with email F5 `/markread`. With several servers F10 is `/servers next` and F12 `/servers all`. Del clears one, also a default; Del once more brings the default back. Several on one key: `/markread && /archive next` does one after the other, and stops if one doesn't work. In the web app they're also buttons |
 | `/channels configure [#name]`, `/groups`, `/threads` | the same for that one, or the open one: name, notifications, topic, what bots read, how replies to people outside work, its connector. Admins, in one line: `/channels set bots all\|mentions\|auto`, `/channels set replies direct\|command` |
 | `/users\|bots\|connectors\|plugins configure [name]` | admins: who's an admin, what bots read, and the settings of a connector or plugin. Without a name it asks which |
 | `/post` | share the last plugin answer you got here with everyone in the conversation |
@@ -355,6 +355,7 @@ assigned to you.
 |---|---|
 | `/open` | the newest conversation |
 | `/next` | the next one you haven't read: pinned ones first, then the newest. Skips what's answered, archived or assigned to someone else |
+| `/previous`, `/prev` | back to the one you had open before, and further back each time. Also one you've just archived |
 | `/reply text`, `/replyall text` | answer the sender, or everyone. The line at the bottom shows the addresses |
 | `/upload`, then `/replyfile text` | answer with the file you uploaded last in this thread |
 | `/forward tom@acme.com Text` | pass on the last email that came in, as it was, with its attachments. Text is optional, more addresses with commas. An answer to it comes into the same thread, and `/reply` then goes to who wrote it |

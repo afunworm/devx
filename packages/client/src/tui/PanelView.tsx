@@ -36,11 +36,14 @@ export function PanelView({ panel, width, height, active, onFilling, taken, onLe
   // Another panel came: what was being typed was for the one before
   useEffect(() => setEdit(null), [panel]);
 
+  /** What's there to change. A default can be taken out, where nothing at all is a choice too. */
+  const startText = (field: Field) => (field.secret ? "" : panel.valueOf(field) || (field.none ? (field.fallback ?? "") : ""));
   const start = (field: Field, text: string) => !field.locked && !panel.saving && setEdit({ field, text });
   const finish = () => {
     if (!edit) return;
     // Nothing typed for a secret: it stays as it is
-    if (!edit.field.secret || edit.text.trim()) panel.set(edit.field, edit.text);
+    const { field, text } = edit;
+    if (text.trim() ? text !== startText(field) : startText(field) && !field.secret) text.trim() ? panel.set(field, text) : panel.clear(field);
     setEdit(null);
   };
 
@@ -86,8 +89,8 @@ export function PanelView({ panel, width, height, active, onFilling, taken, onLe
         else if (key.delete || key.backspace) panel.set(field, "");
         return;
       }
-      if (key.return) return start(field, field.secret ? "" : panel.valueOf(field));
-      if (key.delete || key.backspace) return panel.set(field, "");
+      if (key.return) return start(field, startText(field));
+      if (key.delete || key.backspace) return panel.clear(field);
       type(ch);
     },
     { isActive: active },
@@ -107,7 +110,7 @@ export function PanelView({ panel, width, height, active, onFilling, taken, onLe
   const noteRows = panel.saving ? ["Saving…"] : panel.note ? wrapText(panel.note.text, width - 1).slice(0, 5) : [];
   const keys = edit
     ? "Enter done · Esc as it was · Ctrl+S save"
-    : `↑↓ move · ${f?.locked ? "" : f?.choices ? (isSwitch(f) ? "Space switch · " : "←→ choose · ") : f ? "Enter edit · Del forget · " : current?.kind === "link" ? "Enter open · " : ""}${spec.guide ? "Tab guide · " : ""}${spec.save ? "Ctrl+S save · " : ""}Esc ${spec.back ? "back" : "close"}`;
+    : `↑↓ move · ${f?.locked ? "" : f?.choices ? (isSwitch(f) ? "Space switch · " : "←→ choose · ") : f ? `Enter edit · Del ${!f.none ? "forget" : panel.clears(f) === "none" ? "clear" : f.fallback ? "default" : "clear"} · ` : current?.kind === "link" ? "Enter open · " : ""}${spec.guide ? "Tab guide · " : ""}${spec.save ? "Ctrl+S save · " : ""}Esc ${spec.back ? "back" : "close"}`;
   const keyRows = wrapText(keys, width - 1);
   const hasSave = panel.stops().some((s) => s.kind === "save");
   const list: (PanelRow | "gap" | "save")[] = rows.flatMap((r, i): (PanelRow | "gap")[] => ("heading" in r && i ? ["gap", r] : [r]));

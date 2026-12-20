@@ -32,5 +32,5 @@ export function pressed(command: string, at: { isAdmin: boolean; here: readonly 
 export const chainOf = (command: string): string[] => command.split(/ && (?=\/)/);
 
 /** These go to another conversation. What came after them would be done there, to something nobody has looked at. */
-const LEAVES = /^\/(next|open|dm|msg|join|j|leave|quit|exit|archive\s+next|threads?\s+(open|create)|channels?\s+(join|create)|groups?\s+create|servers?\s+(next|open|login|add))(\s|$)/i;
+const LEAVES = /^\/(next|previous|prev|open|dm|msg|join|j|leave|quit|exit|archive\s+next|threads?\s+(open|create)|channels?\s+(join|create)|groups?\s+create|servers?\s+(next|open|login|add))(\s|$)/i;
 export const leavesTooEarly = (command: string): string | undefined => chainOf(command).slice(0, -1).find((c) => LEAVES.test(c));

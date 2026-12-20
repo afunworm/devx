@@ -12,6 +12,8 @@ export interface Field {
   value: string;
   /** What counts while it isn't set. */
   fallback?: string;
+  /** The value that means nothing at all, not even the fallback. Clearing it gives this first, and then the fallback back. */
+  none?: string;
   secret?: boolean;
   /** For a secret: there is one. */
   set?: boolean;
@@ -134,6 +136,13 @@ export class Panel {
     if (f.secret ? !clean && !f.set : clean === f.value) this.changes.delete(f.name);
     else this.changes.set(f.name, clean || null);
     this.touched();
+  }
+  /** Del, or all of its text taken out. */
+  clear(f: Field): void {
+    this.set(f, this.clears(f) === "none" ? f.none! : "");
+  }
+  clears(f: Field): "none" | "default" {
+    return f.none && f.fallback && f.fallback !== f.none && this.valueOf(f) !== f.none ? "none" : "default";
   }
   undo(f: Field): void {
     this.changes.delete(f.name);

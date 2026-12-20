@@ -1100,6 +1100,30 @@ test("/next: through what's unread, with a real client; not what's archived, ass
     await until("it's unread", () => screen(m, s.support).includes("● second: and?"));
     await m.submit("/next");
     await until("the one that's unread again", () => name() === "second");
+    // Back through those that were open: further each time, also to one that's archived by now, and not to one that's gone
+    const notes = () => (m.notices.get(m.current!) ?? []).map((n) => n.text).join("\n");
+    const back = async (to: string, line = "/previous") => {
+      await m.submit(line);
+      await until(`back to ${to}`, () => name() === to);
+    };
+    assert.ok(m.keyHints().some((k) => k.key === "F3" && k.label === "previous"));
+    await back("first");
+    await back("third", "/prev");
+    await back("important");
+    await m.submit("/previous");
+    assert.match(notes(), /You haven't opened one before this in #support/);
+    assert.equal(m.keyHints().some((k) => k.key === "F3"), false);
+    m.open(s.support);
+    await back("second"); // from the channel: the last one
+    await back("first");
+    await s.jane("m-more", "and this?", { thread: { ref: "third" } });
+    await until("there's another", () => screen(m, s.support).includes("● third: and this?"));
+    await m.submit("/archive next");
+    await until("the next one", () => name() === "third");
+    await until("it's archived", () => !m.conversation(s.store.findThread(s.support, "first")!));
+    await back("first");
+    assert.equal(m.conversation()!.archived, true); // looking doesn't reopen it
+    await back("second");
     m.open(s.store.getChannelByName("general")!);
     await m.submit("/next");
     assert.match((m.notices.get(m.current!) ?? []).map((n) => n.text).join(), /is for channels where/);

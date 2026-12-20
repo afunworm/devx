@@ -39,7 +39,7 @@ export type User = z.infer<typeof UserSchema>;
 /** Function keys that can have a command (/keys). Terminals take F11 for themselves. */
 export const keyNames = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F12"] as const;
 export type KeyName = (typeof keyNames)[number];
-/** Those a connector can suggest: F1 is help for everyone, until they change it, and F2 and F3 stay free for people's own. */
+/** Those a connector can suggest: F1 is help, and F2 and F3 are the chat's own. */
 export const connectorKeys = keyNames.filter((k) => !["F1", "F2", "F3"].includes(k));
 /** What a key can do: a command, or "off". Never a message: that would be sent with one key. */
 export const KEY_COMMAND = /^(off|\/(?!\/)\S[^\n]{0,198})$/;
@@ -68,7 +68,7 @@ export const ConnectorCommandSchema = z.object({
   file: z.boolean().optional(),
   /** Messages without a command can go out as this one, where replies are direct. */
   plain: z.boolean().optional(),
-  /** The function key it suggests, like "F6". People's own keys come first. */
+  /** The function key it suggests, like "F5". People's own keys come first. */
   key: z.string().optional(),
 });
 export type ConnectorCommand = z.infer<typeof ConnectorCommandSchema>;

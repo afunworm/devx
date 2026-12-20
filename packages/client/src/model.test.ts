@@ -191,7 +191,7 @@ test("keys: mine for here, mine everywhere, the connector's, the chat's; one key
   const m = new ChatModel({ api, send: (x) => (sent.push(x), true), notify: () => {}, localFiles: false, clipboard: false });
   m.on("draft", (d) => drafts.push(d));
   const commands = [
-    { name: "markread", where: "thread", hint: "", key: "F6" },
+    { name: "markread", where: "thread", hint: "", key: "F5" },
     { name: "reply", where: "thread", sends: true, example: "Thanks", hint: "", key: "F7" },
   ];
   const hello = {
@@ -205,9 +205,9 @@ test("keys: mine for here, mine everywhere, the connector's, the chat's; one key
     return [ran.splice(0), drafts.splice(0)].flat().join();
   };
   const hints = (id: number) => (m.open(id), m.keyHints().map((k) => `${k.key} ${k.label}`).join(", "));
-  assert.deepEqual([press(1, "F1"), press(1, "F4"), press(1, "F6")], ["/help", "", ""]);
-  assert.deepEqual([press(2, "F4"), press(3, "F6"), press(3, "F8")], ["/next", "/markread", "/archive next"]);
-  assert.deepEqual([hints(1), hints(2), hints(3)], ["", "F4 next", "F4 next, F6 markread, F7 reply, F8 archive next"]);
+  assert.deepEqual([press(1, "F1"), press(1, "F4"), press(1, "F5")], ["/help", "", ""]);
+  assert.deepEqual([press(3, "F2"), press(3, "F3"), press(2, "F4"), press(3, "F5"), press(3, "F6")], ["/open 1", "/previous", "/next", "/markread", "/archive next"]);
+  assert.deepEqual([hints(1), hints(2), hints(3)], ["", "F2 open 1, F3 previous, F4 next", "F2 open 1, F4 next, F5 markread, F6 archive next, F7 reply"]);
   assert.deepEqual([press(3, "F7"), press(3, "F7", "On its way")], ["/reply ", "/reply On its way"]);
   assert.equal(press(3, "F7", "/note x"), "");
   assert.match(allNotes(m, 3), /There's a command in the input already/);
@@ -217,8 +217,18 @@ test("keys: mine for here, mine everywhere, the connector's, the chat's; one key
   await m.submit("/keys configure f9");
   const panel = m.panel!;
   const field = (name: string) => panel.spec.rows.flatMap((r) => ("field" in r && r.field.name === name ? [r.field] : []))[0]!;
-  assert.deepEqual([panel.current!.kind === "field" && panel.current!.field.name, field("all F1").fallback, field("2 F6").fallback], ["all F9", "/help", "/markread"]);
+  assert.deepEqual([panel.current!.kind === "field" && panel.current!.field.name, field("all F1").fallback, field("2 F5").fallback], ["all F9", "/help", "/markread"]);
   assert.ok(panel.press("F6") && panel.current!.kind === "field" && panel.current!.field.name === "2 F6");
+  // Cleared is cleared: the default only comes back if it's cleared once more. Also for everywhere, from any channel
+  const f6 = field("2 F6"); // the chat's own, like F5 is the connector's
+  panel.clear(f6);
+  assert.deepEqual([panel.valueOf(f6), panel.clears(f6)], ["off", "default"]);
+  panel.clear(f6);
+  assert.deepEqual([panel.valueOf(f6), panel.count, panel.clears(f6)], ["", 0, "none"]);
+  assert.deepEqual([field("all F5").fallback, field("all F6").fallback, field("all F8").fallback], ["/markread", "/archive next", undefined]);
+  assert.match(field("all F5").about, /In channels with a connector it's \/markread/);
+  panel.clear(field("all F8"));
+  assert.equal(panel.count, 0);
   // F11 is there to say why it can't have one; F10 and F12 can
   panel.set(field("all F11"), "/who");
   assert.deepEqual([panel.count, !!field("all F11").locked, !!field("all F10").locked, !!field("all F12").locked], [0, true, false, false]);
@@ -247,6 +257,8 @@ test("keys: mine for here, mine everywhere, the connector's, the chat's; one key
   await m.submit("/keys");
   assert.match(pageText(m), /F1 +\/who +yours/);
 
+  m.handleServer({ type: "keys", keys: { all: { F5: "off", F6: "off" } } });
+  assert.deepEqual([press(3, "F5"), press(3, "F6"), hints(3)], ["", "", "F2 open 1, F4 next, F7 reply"]);
   // Changed on another device; and what only goes into the input
   const at = { isAdmin: true, here: [], plugins: new Map([["dice", { about: "", list: true, actions: [{ name: "roll", example: "2d6", hint: "" }] }]]) } as unknown as Parameters<typeof pressed>[1];
   m.handleServer({ type: "keys", keys: { all: { F1: "off" } } });
@@ -282,7 +294,7 @@ test("keys: mine for here, mine everywhere, the connector's, the chat's; one key
   assert.deepEqual(await chain("/markread && /archive next"), ["markread 3"]);
   assert.match(allNotes(m, 3), /No mailbox[^]*So \/archive next wasn't done/);
   works = true;
-  for (const no of ["/reply hi && /archive next", "/next && /markread", "/markread && /nothing"]) assert.deepEqual(await chain(no), [], no);
+  for (const no of ["/reply hi && /archive next", "/next && /markread", "/previous && /markread", "/markread && /nothing"]) assert.deepEqual(await chain(no), [], no);
   assert.deepEqual([leavesTooEarly("/next && /markread"), leavesTooEarly("/markread && /archive next")], ["/next", undefined]);
   // An older server has none to keep, but the usual ones work
   m.handleServer(hello);

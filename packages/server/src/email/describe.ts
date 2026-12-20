@@ -34,7 +34,7 @@ export const commands = {
   assign: { where: "thread", example: "@mary", hint: "who takes care of it, or: nobody" },
   pin: { where: "thread", hint: "keep it at the top" },
   unpin: { where: "thread", hint: "no longer at the top" },
-  markread: { where: "thread", key: "F6", hint: "mark its emails as read in the mailbox" },
+  markread: { where: "thread", key: "F5", hint: "mark its emails as read in the mailbox" },
   markunread: { where: "thread", hint: "mark its latest email as unread there" },
   trash: { where: "thread", confirm: true, hint: "move its emails to the trash" },
   spam: { where: "thread", confirm: true, hint: "move its emails to the spam folder" },

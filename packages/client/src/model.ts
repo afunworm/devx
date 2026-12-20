@@ -167,7 +167,7 @@ const HELP_ROWS: (string | [string, string])[] = [
   ["Ctrl+K", "switch conversation"],
   ["Ctrl+P", "people: pick one to write"],
   ["F1", "this help"],
-  ["F2 to F12", "yours: /keys configure"],
+  ["F2 to F12", "change them: /keys configure"],
   ["F10", "next server"],
   ["F12", "all servers, or one"],
   ["Tab", "complete a /command or @name"],
@@ -500,16 +500,19 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
 
   /**
    * What keys do here if I say nothing: help, going between servers, going through what a connector brings, and what it suggests
-   * itself. The first keys stay free for people's own.
+   * itself.
    */
   private suggestedKeys(): ReturnType<PanelHost["suggestedKeys"]> {
     const ours = (command: string) => ({ command, by: "/dev/x", everywhere: true });
     const several = (this.deps.servers?.list().length ?? 0) > 1;
     const always = { F1: ours("/help"), ...(several ? { F10: ours("/servers next"), F12: ours("/servers all") } : {}) };
-    const k = this.connector;
-    if (!k) return always;
+    return { ...this.connectorKeys(this.connector), ...always };
+  }
+  private connectorKeys(k: { name: string; commands: ConnectorCommand[] } | null): Partial<Record<KeyName, { command: string; by: string }>> {
+    if (!k) return {};
     const own = k.commands.flatMap((c) => (c.key && (keyNames as readonly string[]).includes(c.key) ? [[c.key, { command: `/${c.name}`, by: k.name }]] : []));
-    return { F4: { command: "/next", by: "/dev/x" }, F8: { command: "/archive next", by: "/dev/x" }, ...Object.fromEntries(own), ...always };
+    const ours = { F2: "/open 1", F3: "/previous", F4: "/next", F6: "/archive next" };
+    return { ...Object.fromEntries(Object.entries(ours).map(([key, command]) => [key, { command, by: "/dev/x" }])), ...Object.fromEntries(own) };
   }
 
   /** What each key does in the open conversation. `works`: the command can be used there. */
@@ -527,9 +530,9 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     });
   }
 
-  /** To show where you type: "F6 markread". What's for here comes first. */
+  /** To show where you type: "F5 markread". What's for here comes first. */
   keyHints(): { key: KeyName; label: string }[] {
-    const some = this.keysHere().filter((k) => k.works && !(k.key === "F1" && k.command === "/help") && !/^\/servers (next|all)$/.test(k.command)); // the screen has these by itself
+    const some = this.keysHere().filter((k) => k.works && !(k.command === "/previous" && !this.openedBefore().length) && !(k.key === "F1" && k.command === "/help") && !/^\/servers (next|all)$/.test(k.command)); // the screen has these by itself
     return [...some.filter((k) => k.from !== "yours"), ...some.filter((k) => k.from === "yours")].map((k) => ({ key: k.key, label: cutTo(chainOf(k.command).length > 1 ? chainOf(k.command).map((c) => c.slice(1).split(" ")[0]).join("+") : k.command.slice(1), 16) }));
   }
 
@@ -809,11 +812,34 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     return true;
   }
 
+  /** Conversations from outside that I opened since this started, for each channel, the last one at the end. Going back changes nothing. */
+  private trail = new Map<number, number[]>();
+  private goingBack: number | null = null;
+
+  /** Those before the open one, the closest first. In the channel itself: all of them. */
+  private openedBefore(): number[] {
+    const trail = this.trail.get(this.openHome()?.id ?? -1) ?? [];
+    const at = trail.indexOf(this.current ?? -1);
+    return (at < 0 ? [...trail] : trail.slice(0, at)).reverse();
+  }
+
+  private async openPrevious(home: Conversation, still: () => boolean): Promise<void> {
+    const before = this.openedBefore();
+    // Archived ones aren't in the sidebar anymore, and some may be deleted.
+    const { threads } = before.length && !this.conversation(before[0]!) ? await this.deps.api.threads(home.id) : { threads: [] };
+    if (!still()) return;
+    const id = before.find((x) => this.conversation(x) || threads.some((t) => t.id === x));
+    if (id === undefined) return this.say(`You haven't opened one before this in ${this.label(home)} since /dev/x started. /open and a space lists them.`);
+    this.goingBack = id;
+    if (this.conversation(id)) this.open(id);
+    else this.sendOrSay({ type: "thread", conversationId: home.id, name: threads.find((t) => t.id === id)!.name });
+  }
+
   /** For suggestions (`here`: only what works in this conversation) and /help. */
   private connectorRows(here: boolean): [string, string][] {
     const k = this.connector;
     if (!k) return [];
-    return [...(k.thread ? [] : [["/open 2", "open what came in from outside"] as [string, string]]), ["/next", "open the next unread one"] as [string, string], ...(k.thread || !here ? [["/team text", "only for the people here"] as [string, string]] : []), ...(here ? this.hereCommands() : k.commands).map((c): [string, string] => [`/${c.name}${c.example ? ` ${c.example}` : ""}`, c.hint]), ...(k.thread || !here ? [["/archive", "done, until they write again"] as [string, string], ["/archive next", "and open the next unread one"] as [string, string]] : [])];
+    return [...(k.thread ? [] : [["/open 2", "open what came in from outside"] as [string, string]]), ["/next", "open the next unread one"] as [string, string], ["/previous", "back to the one before"] as [string, string], ...(k.thread || !here ? [["/team text", "only for the people here"] as [string, string]] : []), ...(here ? this.hereCommands() : k.commands).map((c): [string, string] => [`/${c.name}${c.example ? ` ${c.example}` : ""}`, c.hint]), ...(k.thread || !here ? [["/archive", "done, until they write again"] as [string, string], ["/archive next", "and open the next unread one"] as [string, string]] : [])];
   }
 
   private connectorHelp(): (string | [string, string])[] {
@@ -1524,6 +1550,13 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
       if (c.unread > 0) this.markers.set(id, c.lastReadMessageId);
       else this.markers.delete(id);
     }
+    if (c.parentId && c.connector?.linked && this.goingBack !== id && this.current !== id) {
+      // Where I was is one step back, also when I had gone back to it myself.
+      const trail = this.trail.get(c.parentId) ?? [];
+      const from = trail.filter((x) => x === this.current);
+      this.trail.set(c.parentId, [...trail.filter((x) => x !== id && x !== this.current), ...from, id].slice(-100));
+    }
+    this.goingBack = null;
     const before = this.current;
     this.current = id;
     if (before !== id) this.passOn(before);
@@ -1629,6 +1662,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     },
     keys: () => m.myKeys,
     suggestedKeys: () => m.suggestedKeys(),
+    connectorKeys: () => Object.assign({}, ...m.convs.flatMap((c) => (c.connector?.commands ? [m.connectorKeys({ name: c.connector.name, commands: c.connector.commands })] : [])).reverse()),
     changeKeys: (id, keys) => {
       if (!m.deps.send({ type: "keys", ...(id === null ? {} : { conversationId: id }), keys: keys as Record<KeyName, string | null> })) throw new Error("Not connected. Nothing was saved.");
       // The server says the same in a moment
@@ -2433,6 +2467,13 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
           if (!home || !this.connector) return this.say("/next is for channels where email or another chat comes in", "error");
           if (rest) return this.say("Usage: /next. A certain one: /open 2", "error");
           return void (await this.openNext(home, still));
+        }
+        case "previous":
+        case "prev": {
+          const home = this.openHome();
+          if (!home || !this.connector) return this.say("/previous is for channels where email or another chat comes in", "error");
+          if (rest) return this.say("Usage: /previous. A certain one: /open 2", "error");
+          return await this.openPrevious(home, still);
         }
         case "openthread": {
           const conv = needConv();

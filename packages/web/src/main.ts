@@ -728,14 +728,22 @@ function chat() {
     }
     const text = h("input", { id, type: f.secret ? "password" : "text", disabled: !!f.locked, autocomplete: f.secret ? "new-password" : "off", autocapitalize: "none", autocorrect: "off", spellcheck: "false" });
     text.addEventListener("input", on(() => text.value));
-    const forget = f.secret ? h("button", { class: "forget", type: "button", text: "forget it", on: { click: () => ((text.value = ""), model.panel?.set(field(), "")) } }) : null;
+    const forget = f.secret
+      ? h("button", { class: "forget", type: "button", text: "forget it", on: { click: () => ((text.value = ""), model.panel?.set(field(), "")) } })
+      : f.none && f.fallback && !f.locked
+        ? h("button", { class: "forget", type: "button", on: { click: () => (model.panel?.clear(field()), (text.value = model.panel!.valueOf(field()))) } })
+        : null;
     const show = () => {
       const now = field();
       const value = model.panel!.valueOf(now);
       if (document.activeElement !== text || (now.secret && !value)) text.value = value;
       const gone = now.secret && model.panel!.isChanged(now) && !value;
       text.placeholder = gone ? "will be forgotten" : now.secret && now.set ? "set (hidden). Type to replace it" : now.fallback ? `${now.fallback}${now.locked ? "" : " (default)"}` : now.required ? "missing" : now.example ? `like ${now.example}` : now.secret && now.set === undefined ? "type one to change it" : "not set";
-      if (forget) forget.hidden = !now.set || gone || false;
+      if (forget && now.secret) forget.hidden = !now.set || gone || false;
+      else if (forget) {
+        forget.textContent = model.panel!.clears(now) === "none" ? "clear it" : "back to the default";
+        forget.hidden = !value && now.fallback === now.none;
+      }
     };
     // Emptied again: that's not a wish to forget the one there is
     if (f.secret) text.addEventListener("input", () => !text.value && model.panel?.undo(field()));

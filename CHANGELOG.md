@@ -2,6 +2,12 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.10.0 (2026-12-19)
+
+- **`/previous` goes back to the email you had open before**, and further back each time. Also to one you've just archived. `/prev` is the same.
+- **New default keys for email, next to each other:** F2 `/open 1`, F3 `/previous`, F4 `/next`, F5 `/markread`, F6 `/archive next`. F8 is free now. What you set yourself stays as it is, and you can change or clear all of them with `/keys configure`.
+- **Del on the keys page really clears a key now**, defaults too. Del once more brings the default back. Under "Everywhere" you also see what email uses, so you can clear it for all channels at once.
+
 ## 1.9.0 (2026-12-19)
 
 - **`configure` opens a page with the settings of anything that has some**: `/channels`, `/groups`, `/threads`, `/users`, `/bots`, `/connectors`, `/plugins`, `/themes`, `/servers` and `/keys`. Without a name it's about the open one, or it asks which. `set` still works, to change one thing in one line.

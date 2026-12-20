@@ -21,6 +21,8 @@ export interface PanelHost {
   keys(): KeyMap | null;
   /** What a key does here without one of mine, and who says so. */
   suggestedKeys(): Partial<Record<KeyName, { command: string; by: string; everywhere?: boolean }>>;
+  /** Those of any channel with a connector, wherever I am. */
+  connectorKeys(): Partial<Record<KeyName, { command: string }>>;
   changeKeys(conversationId: number | null, keys: Partial<Record<KeyName, string | null>>): void;
   /** My channels, groups and dms. */
   conversations(): Conversation[];
@@ -141,10 +143,11 @@ export function keysPanel(h: PanelHost): PanelSpec {
   const at = h.here();
   const home = at?.home;
   const suggested = h.suggestedKeys();
+  const inChannels = h.connectorKeys();
   const fields = (scope: string, about: (key: KeyName) => string, fallback: (key: KeyName) => string | undefined): PanelRow[] =>
     keyNames.map((key) => {
       const usual = fallback(key);
-      return { field: { name: `${scope} ${key}`, label: key, command: true, about: about(key), value: mine[scope]?.[key] ?? "", example: "/markread, or: off", ...(usual ? { fallback: usual } : {}) } };
+      return { field: { name: `${scope} ${key}`, label: key, command: true, about: about(key), value: mine[scope]?.[key] ?? "", example: "/markread", none: "off", ...(usual ? { fallback: usual } : {}) } };
     });
   return {
     title: "Keys",
@@ -152,8 +155,8 @@ export function keysPanel(h: PanelHost): PanelSpec {
       { heading: "Everywhere" },
       ...fields(
         "all",
-        (key) => `the command that ${key} runs in every conversation. ${SERVER_KEYS[key] ? `With several servers it ${SERVER_KEYS[key]}, unless you put something else here` : "Several, one after the other: /markread && /archive next. One that needs more text, or goes to someone outside, is only typed for you"}`,
-        (key) => (suggested[key]?.everywhere ? suggested[key].command : undefined),
+        (key) => `the command that ${key} runs in every conversation. ${SERVER_KEYS[key] ? `With several servers it ${SERVER_KEYS[key]}, unless you put something else here` : !suggested[key]?.everywhere && inChannels[key] ? `In channels with a connector it's ${inChannels[key]!.command}, unless you clear it or put something else here` : "Several, one after the other: /markread && /archive next. One that needs more text, or goes to someone outside, is only typed for you"}`,
+        (key) => (suggested[key]?.everywhere ? suggested[key].command : inChannels[key]?.command),
       ).flatMap((row, i) => (keyNames[i] === "F12" ? [F11, row] : [row])),
       ...(home
         ? [
