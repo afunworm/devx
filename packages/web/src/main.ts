@@ -274,23 +274,24 @@ function chat() {
 
   const names = (t: string): Node[] =>
     splitNames(t, model.users).map((p) => (p.who === model.me ? h("mark", { text: p.text }) : p.who ? h("span", { class: "at", text: p.text }) : document.createTextNode(p.text)));
-  const span = (s: Span): Node => {
-    const inner: (Node | string)[] = s.url ? [h("a", { href: s.url, target: "_blank", rel: "noreferrer noopener", text: s.text })] : s.code || s.dim ? [s.text] : names(s.text);
+  const span = (s: Span, plain = false): Node => {
+    const inner: (Node | string)[] = s.url ? [h("a", { href: s.url, target: "_blank", rel: "noreferrer noopener", text: s.text })] : s.code || s.dim || plain ? [s.text] : names(s.text);
     const look = s.code ? h("code", {}, ...inner) : s.dim ? h("span", { class: "dim" }, ...inner) : h("span", {}, ...inner);
     const italic = s.italic ? h("em", {}, look) : look;
     return s.bold ? h("strong", {}, italic) : italic;
   };
   const copyButton = (t: string) =>
     h("button", { class: "copy", type: "button", text: "copy", on: { click: (e: Event) => ((e.currentTarget as HTMLElement).textContent = copyText(t) ? "copied" : "didn't work") } });
-  /** A message's formatting. Only text and these elements: nothing in it is ever HTML. */
-  const block = (b: Block): HTMLElement => {
+  /** A message's formatting. Only text and these elements: nothing in it is ever HTML. `plain`: an @name in it calls nobody. */
+  const block = (b: Block, plain = false): HTMLElement => {
+    const look = (s: Span) => span(s, plain);
     switch (b.kind) {
       case "code":
         return h("div", { class: "code" }, b.lang && h("div", { class: "dim", text: b.lang }), copyButton(b.text), h("pre", { text: b.text }));
       case "rule":
         return h("hr", {});
       case "item": {
-        const el = h("div", { class: "md-item" }, h("span", { text: b.mark }), h("div", {}, ...b.spans.map(span)));
+        const el = h("div", { class: "md-item" }, h("span", { text: b.mark }), h("div", {}, ...b.spans.map(look)));
         el.style.paddingLeft = `${b.indent}ch`;
         return el;
       }
@@ -301,12 +302,12 @@ function chat() {
           h(
             "table",
             {},
-            h("thead", {}, h("tr", {}, ...b.head.map((c, i) => h("th", { class: b.right[i] ? "right" : "" }, ...c.map(span))))),
-            h("tbody", {}, ...b.rows.map((r) => h("tr", {}, ...r.map((c, i) => h("td", { class: b.right[i] ? "right" : "" }, h("b", { class: "col", text: `${b.head[i]!.map((s) => s.text).join("")}: ` }), ...c.map(span)))))),
+            h("thead", {}, h("tr", {}, ...b.head.map((c, i) => h("th", { class: b.right[i] ? "right" : "" }, ...c.map(look))))),
+            h("tbody", {}, ...b.rows.map((r) => h("tr", {}, ...r.map((c, i) => h("td", { class: b.right[i] ? "right" : "" }, h("b", { class: "col", text: `${b.head[i]!.map((s) => s.text).join("")}: ` }), ...c.map(look)))))),
           ),
         );
       default:
-        return h("div", { class: `md-${b.kind}` }, ...(b.spans.length ? b.spans.map(span) : [h("br", {})]));
+        return h("div", { class: `md-${b.kind}` }, ...(b.spans.length ? b.spans.map(look) : [h("br", {})]));
     }
   };
 
@@ -363,7 +364,7 @@ function chat() {
           n !== undefined && h("b", { class: "num", text: String(n) }),
           above && h("div", { class: "above" }, above.title && h("b", { text: above.title }), ...above.rest.map((l) => h("div", { class: "dim", text: l }))),
           m.file && m.team && h("div", { class: "body" }, h("span", { class: "team", text: "team only:" })),
-          m.file ? fileNode(m.file) : h("div", { class: "body" }, out && h("span", { class: out.team ? "team" : "to", text: out.to }), ...(blocks ? blocks.map(block) : plain ? linked(m.body, undefined, m.links) : text(m.body)), out?.state && h("span", { class: out.failed ? "failed" : "dim", text: out.state }), m.plugin && h("span", { class: "dim", text: ` ✓ ${m.plugin}` }), !m.plugin && !m.out && m.editedAt && h("span", { class: "dim", text: " (edited)" })),
+          m.file ? fileNode(m.file) : h("div", { class: "body" }, out && h("span", { class: out.team ? "team" : "to", text: out.to }), ...(blocks ? blocks.map((b) => block(b, plain)) : plain ? linked(m.body, undefined, m.links) : text(m.body)), out?.state && h("span", { class: out.failed ? "failed" : "dim", text: out.state }), m.plugin && h("span", { class: "dim", text: ` ✓ ${m.plugin}` }), !m.plugin && !m.out && m.editedAt && h("span", { class: "dim", text: " (edited)" })),
           !!m.threadId && h("button", { class: "cmd", type: "button", text: "open", on: { click: () => void model.openThread(m.threadId!) } }),
         );
         onLongPress(node, () => messageMenu(m.id));
@@ -813,7 +814,7 @@ function chat() {
         : "text" in page
         ? page.text.split("\n").map((l) => (!page.answer && isHeading(l) ? h("h2", { text: l }) : h("div", { class: "line" }, ...linked(l, page.answer ? undefined : commands, page.links))))
         : "formatted" in page
-          ? [h("div", { class: "body" }, ...(parseMarkdown(page.formatted, true) ?? []).map(block))]
+          ? [h("div", { class: "body" }, ...(parseMarkdown(page.formatted, true) ?? []).map((b) => block(b)))]
           : pageBlocks(page.markdown).map((b) => h(b.kind === "heading" ? "h2" : "p", { class: b.kind, text: b.text }));
     const same = page.setup !== undefined && page.setup === pageSetup;
     pageSetup = page.setup;

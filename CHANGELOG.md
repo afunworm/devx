@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. Update with `npm i -g http://devx.internal/install/devx.tgz`.
 
+## 1.11.1 (2026-12-20)
+
+- **Markdown in emails is formatted now**, in the terminal and the web app: headings, bold, lists, quotes, code, tables and links, which always show their real address. The same goes for anything else a connector brings in. What you send is still shown as you typed it, because that's what they get.
+
 ## 1.11.0 (2026-12-19)
 
 - **Email follows the mailbox:** what you archive, delete or move out of the inbox in Outlook, Gmail or on your phone is archived here too, and it comes back when it's back in the inbox. Read and unread there counts here for everyone. Pinned conversations, and ones assigned to someone, stay. Turn it off, or keep only the moving, with the email setting `follow-mailbox` (`/channels configure`).

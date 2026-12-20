@@ -1,6 +1,7 @@
 // Formatting in messages: Markdown, for what's on screen only. The message itself stays as it was sent, so /edit, search and
 // copying have the original. Bots get all of it. For people, _ and # stay as typed, so that __init__.py and "# restart nginx"
-// aren't changed. What comes from outside (email) or from a plugin isn't formatted at all. For the TUI and the web app.
+// aren't changed. What comes from outside (email) is formatted like a bot's. What's sent there isn't, so you see what they get, and
+// neither is a plugin's answer. For the TUI and the web app.
 import type { Message } from "@devx/protocol";
 import { displayWidth, linkify } from "./format.js";
 
@@ -260,8 +261,10 @@ const parsed = new WeakMap<Message, { bot: boolean; blocks: Block[] | null }>();
 
 /** A message's formatting, if it may have any. */
 export function blocksOf(m: Message, bots: { has(name: string): boolean }): Block[] | null {
-  if (m.kind !== "text" || m.plugin || m.out || m.outside) return null;
-  const bot = bots.has(m.username);
+  if (m.kind !== "text" || m.plugin || m.out) return null;
+  // A channel's line about a conversation from outside (↳) is only its beginning, in one line
+  if (m.outside && m.threadId) return null;
+  const bot = !!m.outside || bots.has(m.username);
   let known = parsed.get(m);
   if (known?.bot !== bot) parsed.set(m, (known = { bot, blocks: parseMarkdown(m.body, bot) }));
   return known!.blocks;

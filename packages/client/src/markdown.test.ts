@@ -75,7 +75,8 @@ test("which messages are formatted, and what a notification says", () => {
   const bots = new Set(["ai"]);
   assert.equal(blocksOf(m({}), bots)![0]!.kind, "heading");
   assert.equal(blocksOf(m({ username: "mary" }), bots)![0]!.kind, "text");
-  for (const over of [{ plugin: "p" }, { outside: { name: "Jane" } }, { out: { to: "Jane" } }, { kind: "system" }]) assert.equal(blocksOf(m(over), bots), null);
+  for (const over of [{ plugin: "p" }, { outside: { name: "Jane" }, threadId: 2 }, { out: { to: "Jane" } }, { kind: "system" }]) assert.equal(blocksOf(m(over), bots), null);
+  assert.equal(blocksOf(m({ username: "Jane ⇄", outside: { name: "Jane" } }), bots)![0]!.kind, "heading", "an email");
   assert.equal(withoutMarks("## Done\n- **3** files\n| a | b |\n|-|-|\n| 1 | 2 |", true), "Done\n• 3 files\na, b\n1, 2");
 });
 

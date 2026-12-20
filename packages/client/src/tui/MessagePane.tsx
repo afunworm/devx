@@ -314,7 +314,7 @@ export function MessagePane({ model, items, width, height, linkBase, numbers, ma
                         {!m.file.expired && VIEWABLE.test(m.file.contentType) ? <Hint>{"  /view"}</Hint> : null}
                       </Text>
                     ) : blocks ? (
-                      <Formatted rows={formattedRows(m, blocks, bodyWidth(width, nameW))} me={model.me} users={model.users} />
+                      <Formatted rows={formattedRows(m, blocks, bodyWidth(width, nameW))} me={model.me} users={m.outside ? NOBODY : model.users} />
                     ) : (
                       <Body text={m.body} me={model.me} users={m.plugin || m.out || m.outside ? NOBODY : model.users} edited={!!m.editedAt && !m.out} out={outMarks(m)} plugin={m.plugin} links={m.plugin ? m.links : undefined} />
                     )}

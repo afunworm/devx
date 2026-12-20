@@ -1493,7 +1493,7 @@ export class ChatModel extends EventEmitter<{ change: []; view: [FileInfo]; gifs
     if (wanted && !watching) {
       const where = this.label(c);
       const title = c.type === "dm" ? m.username : `${m.username} in ${where}`;
-      this.deps.notify(mentionsMe ? `${title} (mentioned you)` : title, m.file ? `📎 ${m.file.name}` : mentionable ? withoutMarks(m.body, this.bots.has(m.username)) : m.body);
+      this.deps.notify(mentionsMe ? `${title} (mentioned you)` : title, m.file ? `📎 ${m.file.name}` : mentionable || (m.outside && !m.threadId) ? withoutMarks(m.body, !!m.outside || this.bots.has(m.username)) : m.body);
     }
     this.changed();
   }

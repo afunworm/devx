@@ -182,6 +182,7 @@ A command with `sends` in a thread shows in the thread at once, as "sending", th
 - `ref` is your own id, up to 1000 characters: for a thread and for each message and file. Refs only have to be unique within a channel. Messages and files share theirs, so give an attachment its own, like `<message ref>#1`.
 - **Posting the same `ref` again does nothing.** After a restart, simply post the last few again.
 - `thread` in a message makes the thread if it's new. It needs a `title` then, up to 48 characters. Two threads can't have the same title in a channel: the second becomes "Invoice (2)". If the thread is there already, the title in a message is ignored, because people may have renamed it. `POST …/threads` does change it.
+- Markdown in a message's text is shown formatted, from /dev/x 1.11.1 on: bold, lists, headings, quotes, code, tables and links, which always show their real address. No HTML.
 - `answers` in a message: refs of earlier messages that it answers, the nearest first. If you don't know its thread yet, but one of these is here, it goes into that one's thread. For email, where an answer often only says what it answers.
 - `data` in a thread: up to 16 KB of JSON that the chat keeps for you, like what you need to answer it. You get it with each command, **as it was when the command was used**: if something else came in meanwhile, a `/reply` still goes to the people it said. `null` deletes it.
 - `to`: who gets what's sent, for each command or for all. Update it when someone joins or leaves the conversation.
